@@ -276,21 +276,39 @@ function appendVibeToolsDoc(parts: string[], agentDir: string): void {
   }
 }
 
+/** Tool frontmatter shape loaded from a tools/*.yaml file. */
+interface VibeToolYaml {
+  name?: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+}
+
 function appendVibeToolEntry(parts: string[], toolPath: string): void {
   try {
-    const toolConfig = yaml.load(readFileSync(toolPath, 'utf-8')) as {
-      name?: string;
-      description?: string;
-      input_schema?: Record<string, unknown>;
-    };
-    if (!toolConfig?.name) return;
-    parts.push(`### ${toolConfig.name}`);
-    if (toolConfig.description) parts.push(toolConfig.description);
-    if (toolConfig.input_schema) {
-      parts.push('', '```yaml', yaml.dump(toolConfig.input_schema).trimEnd(), '```');
-    }
-    parts.push('');
+    appendVibeToolHeading(parts, loadVibeToolYaml(toolPath));
   } catch { /* skip malformed tools (MS-10: never hang) */ }
+}
+
+function loadVibeToolYaml(toolPath: string): VibeToolYaml {
+  return yaml.load(readFileSync(toolPath, 'utf-8')) as VibeToolYaml;
+}
+
+function appendVibeToolHeading(parts: string[], toolConfig: VibeToolYaml): void {
+  if (!toolConfig?.name) return;
+  parts.push(`### ${toolConfig.name}`);
+  appendVibeToolDescription(parts, toolConfig);
+}
+
+function appendVibeToolDescription(parts: string[], toolConfig: VibeToolYaml): void {
+  if (toolConfig.description) parts.push(toolConfig.description);
+  appendVibeToolSchema(parts, toolConfig);
+}
+
+function appendVibeToolSchema(parts: string[], toolConfig: VibeToolYaml): void {
+  if (toolConfig.input_schema) {
+    parts.push('', '```yaml', yaml.dump(toolConfig.input_schema).trimEnd(), '```');
+  }
+  parts.push('');
 }
 
 function appendVibeKnowledgeDoc(parts: string[], agentDir: string): void {

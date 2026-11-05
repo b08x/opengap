@@ -150,12 +150,22 @@ function stripTomlComment(line: string): string {
   let out = '';
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === '\\' && state.inString) { i++; continue; }
+    if (skipsTomlEscapedChar(ch, state)) { i++; continue; }
     state = scanTomlQuote(ch, state.inString, state.inLiteral);
-    if (ch === '#' && !state.inString && !state.inLiteral) return out;
+    if (startsTomlComment(ch, state)) return out;
     out += ch;
   }
   return out;
+}
+
+/** True when ch is an escaped character inside a basic string (dropped, and the next char is skipped). */
+function skipsTomlEscapedChar(ch: string, state: { inString: boolean; inLiteral: boolean }): boolean {
+  return ch === '\\' && state.inString;
+}
+
+/** True when a '#' outside any quoted string starts a comment. */
+function startsTomlComment(ch: string, state: { inString: boolean; inLiteral: boolean }): boolean {
+  return ch === '#' && !state.inString && !state.inLiteral;
 }
 
 function scanTomlQuote(ch: string, inString: boolean, inLiteral: boolean): { inString: boolean; inLiteral: boolean } {
@@ -286,25 +296,52 @@ export function unescapeTomlString(input: string): string {
   return out;
 }
 
+/** Simple TOML escapes (\\b \\t \\n \\f \\r \\" \\\\). */
+const TOML_SIMPLE_ESCAPES: Record<string, string> = {
+  b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\',
+};
+
+/** Width in hex digits of \\uXXXX / \\UXXXXXXXX escapes (only U/u are valid escape chars). */
+const TOML_UNICODE_ESCAPE_WIDTH = new Map<string, number>([['u', 4], ['U', 8]]);
+
 function unescapeTomlEscape(input: string, i: number): { value: string; consumed: number } {
+  return decodeTomlEscape(requireTomlEscapeChar(input, i), input, i);
+}
+
+/** The character after a backslash; fails loudly on a dangling escape. */
+function requireTomlEscapeChar(input: string, i: number): string {
   const esc = input[i + 1];
   if (esc === undefined) throw new TomlParseError('Dangling TOML escape at end of string');
-  const simple: Record<string, string> = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' };
-  if (simple[esc] !== undefined) return { value: simple[esc], consumed: 1 };
+  return esc;
+}
+
+function decodeTomlEscape(esc: string, input: string, i: number): { value: string; consumed: number } {
+  const simple = TOML_SIMPLE_ESCAPES[esc];
+  if (simple !== undefined) return { value: simple, consumed: 1 };
   return unescapeTomlUnicode(esc, input, i);
 }
 
 function unescapeTomlUnicode(esc: string, input: string, i: number): { value: string; consumed: number } {
-  if (esc === 'u') return decodeTomlUnicode(input, i + 2, 4);
-  if (esc === 'U') return decodeTomlUnicode(input, i + 2, 8);
-  throw new TomlParseError(`Invalid TOML escape sequence: \\${esc}`);
+  const width = TOML_UNICODE_ESCAPE_WIDTH.get(esc);
+  if (width === undefined) {
+    throw new TomlParseError(`Invalid TOML escape sequence: \\${esc}`);
+  }
+  return decodeTomlUnicode(input, i + 2, width);
 }
 
 function decodeTomlUnicode(input: string, start: number, width: number): { value: string; consumed: number } {
   const hex = input.slice(start, start + width);
-  if (hex.length !== width || !/^[0-9a-fA-F]+$/.test(hex)) {
-    throw new TomlParseError(`Invalid TOML unicode escape: \\${width === 4 ? 'u' : 'U'}${hex}`);
+  if (!isTomlHexEscape(hex, width)) {
+    throw new TomlParseError(`Invalid TOML unicode escape: \\${tomlUnicodeEscapeChar(width)}${hex}`);
   }
   const code = parseInt(hex, 16);
   return { value: String.fromCodePoint(code), consumed: 1 + width };
+}
+
+function isTomlHexEscape(hex: string, width: number): boolean {
+  return hex.length === width && /^[0-9a-fA-F]+$/.test(hex);
+}
+
+function tomlUnicodeEscapeChar(width: number): string {
+  return width === 4 ? 'u' : 'U';
 }

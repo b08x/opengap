@@ -220,16 +220,26 @@ export function describeVibeLaunch(details: {
 
 /** Run a gitagent agent using the Mistral Vibe CLI. */
 export function runWithVibe(agentDir: string, manifest: AgentManifest, options: VibeRunOptions = {}): void {
-  if (options.workspace) {
+  reportIgnoredWorkspaceOption(options.workspace);
+  const approvalFlags = resolveApprovalFlags(manifest.compliance?.supervision?.human_in_the_loop, options);
+  const binary = requireVibeBinary(process.env);
+  launchPreparedWorkspace(agentDir, manifest, options, approvalFlags, binary);
+}
+
+function reportIgnoredWorkspaceOption(workspace: string | undefined): void {
+  if (workspace) {
     info('--workspace is not applied to the vibe adapter because it runs from a prepared temporary workspace (AGENTS.md + .vibe/) that is authoritative.'); // OQ-8
   }
-  const approvalFlags = resolveApprovalFlags(manifest.compliance?.supervision?.human_in_the_loop, options);
-  const binary = findVibeBinaryEnv(process.env);
+}
+
+/** Resolve the vibe binary or exit with install guidance BEFORE any workspace is created (RUN-07). */
+function requireVibeBinary(env: NodeJS.ProcessEnv): string {
+  const binary = findVibeBinaryEnv(env);
   if (binary === null) {
     error(buildMissingVibeBinaryMessage()); // names the binary + guidance (RUN-07)
     process.exit(1); // before any workspace is created or process spawned
   }
-  launchPreparedWorkspace(agentDir, manifest, options, approvalFlags, binary);
+  return binary;
 }
 
 function launchPreparedWorkspace(
@@ -241,6 +251,14 @@ function launchPreparedWorkspace(
 ): void {
   const exp = exportToVibe(agentDir);
   const workspaceDir = prepareVibeWorkspace(agentDir, exp); // RUN-01, MS-08
+  reportVibeLaunch(manifest, workspaceDir, approvalFlags);
+  const result = spawnVibe(binary, manifest, options, workspaceDir, approvalFlags);
+  cleanupVibeWorkspace(workspaceDir); // RUN-09: best-effort, before exit
+  exitOnVibeSpawnError(result);
+  process.exit(result.status ?? 0);
+}
+
+function reportVibeLaunch(manifest: AgentManifest, workspaceDir: string, approvalFlags: string[]): void {
   for (const line of describeVibeLaunch({
     workspaceDir,
     approvalFlags,
@@ -249,21 +267,32 @@ function launchPreparedWorkspace(
   })) {
     info(line); // MS-09: printed before spawn
   }
+}
+
+function spawnVibe(
+  binary: string,
+  manifest: AgentManifest,
+  options: VibeRunOptions,
+  workspaceDir: string,
+  approvalFlags: string[],
+) {
   const args = buildVibeArgs(options.prompt, manifest.name, approvalFlags);
   info(`Launching vibe agent "${manifest.name}"...`);
   if (!options.prompt) {
     info('Starting interactive mode. Type your messages to chat.'); // RUN-06
   }
-  const result = spawnSync(binary, args, {
+  return spawnSync(binary, args, {
     stdio: 'inherit',
     cwd: workspaceDir,
     env: { ...process.env },
     // no `shell` — execFile-style argv only (MS-04)
   });
-  cleanupVibeWorkspace(workspaceDir); // RUN-09: best-effort, before exit
+}
+
+/** A failed spawn must not fall through to the exit-code report (RUN-09 follow-up). */
+function exitOnVibeSpawnError(result: ReturnType<typeof spawnSync>): void {
   if (result.error) {
     error(`Failed to launch vibe: ${result.error.message}`);
     process.exit(1);
   }
-  process.exit(result.status ?? 0);
 }

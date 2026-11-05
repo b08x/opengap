@@ -145,33 +145,37 @@ function detectAdapterFromFile(agentDir: string): string | null {
   return val;
 }
 
+/** Model name prefixes -> adapter, in detection priority order (OQ-1). */
+const MODEL_PREFIX_ADAPTERS: ReadonlyArray<{ prefixes: readonly string[]; adapter: string }> = [
+  { prefixes: ['claude'], adapter: 'claude' },
+  { prefixes: ['gpt', 'o1', 'o3'], adapter: 'openai' },
+  { prefixes: ['mistral', 'codestral'], adapter: 'vibe' },
+];
+
+/** Filesystem markers -> adapter, in detection priority order (OQ-1). */
+const ADAPTER_FILE_HINTS: ReadonlyArray<{ files: readonly string[]; adapter: string; label: string }> = [
+  { files: ['.vibe'], adapter: 'vibe', label: '.vibe directory' },
+  { files: ['CLAUDE.md', '.claude'], adapter: 'claude', label: 'CLAUDE.md/.claude' },
+  { files: ['.cursorrules'], adapter: 'openai', label: '.cursorrules' },
+  { files: ['crew.yaml', 'crewai.yaml'], adapter: 'crewai', label: 'crew.yaml' },
+  { files: ['.lyzr_agent_id'], adapter: 'lyzr', label: '.lyzr_agent_id' },
+  { files: ['.github_models'], adapter: 'github', label: '.github_models' },
+  { files: ['opencode.json'], adapter: 'opencode', label: 'opencode.json' },
+];
+
 function detectAdapterFromModel(manifest: AgentManifest): string | null {
   const model = manifest.model?.preferred;
   if (!model) return null;
-  if (model.startsWith('claude')) {
-    info('Auto-detected adapter: claude (from model preference)');
-    return 'claude';
-  }
-  if (model.startsWith('gpt') || model.startsWith('o1') || model.startsWith('o3')) {
-    info('Auto-detected adapter: openai (from model preference)');
-    return 'openai';
-  }
-  if (model.startsWith('mistral') || model.startsWith('codestral')) {
-    info('Auto-detected adapter: vibe (from model preference)');
-    return 'vibe';
+  for (const entry of MODEL_PREFIX_ADAPTERS) {
+    if (entry.prefixes.some(prefix => model.startsWith(prefix))) {
+      info(`Auto-detected adapter: ${entry.adapter} (from model preference)`);
+      return entry.adapter;
+    }
   }
   return null;
 }
 
 /**
- * Auto-detect the best adapter from the agent definition.
- *
- * Priority:
- * 1. .gitagent_adapter file in the repo (explicit preference)
- * 2. Model name hints (claude-* → claude, gpt-* → openai)
- * 3. Presence of framework-specific files (CLAUDE.md, .cursorrules, etc.)
- * 4. Default: claude
- *//**
  * Auto-detect the best adapter from the agent definition.
  *
  * Priority (OQ-1):
@@ -182,47 +186,25 @@ function detectAdapterFromModel(manifest: AgentManifest): string | null {
  * 5. Default: claude
  */
 export function detectAdapter(agentDir: string, manifest: AgentManifest): string {
-  // 1. Explicit adapter file
-  const fromFile = detectAdapterFromFile(agentDir);
-  if (fromFile) return fromFile;
+  return detectAdapterFromFile(agentDir)
+    ?? detectAdapterFromModel(manifest)
+    ?? detectAdapterFromFileHints(agentDir)
+    ?? defaultAdapter();
+}
 
-  // 2. Model name hints
-  const fromModel = detectAdapterFromModel(manifest);
-  if (fromModel) return fromModel;
+/** Step 3./4. above: first matching filesystem marker wins. */
+function detectAdapterFromFileHints(agentDir: string): string | null {
+  for (const hint of ADAPTER_FILE_HINTS) {
+    if (hint.files.some(file => existsSync(join(agentDir, file)))) {
+      info(`Auto-detected adapter: ${hint.adapter} (from ${hint.label})`);
+      return hint.adapter;
+    }
+  }
+  return null;
+}
 
-  // 3. Vibe workspace marker (.vibe directory)
-  if (existsSync(join(agentDir, '.vibe'))) {
-    info('Auto-detected adapter: vibe (from .vibe directory)');
-    return 'vibe';
-  }
-
-  // 4. Framework-specific file hints
-  if (existsSync(join(agentDir, 'CLAUDE.md')) || existsSync(join(agentDir, '.claude'))) {
-    info('Auto-detected adapter: claude (from CLAUDE.md/.claude)');
-    return 'claude';
-  }
-  if (existsSync(join(agentDir, '.cursorrules'))) {
-    info('Auto-detected adapter: openai (from .cursorrules)');
-    return 'openai';
-  }
-  if (existsSync(join(agentDir, 'crew.yaml')) || existsSync(join(agentDir, 'crewai.yaml'))) {
-    info('Auto-detected adapter: crewai (from crew.yaml)');
-    return 'crewai';
-  }
-  if (existsSync(join(agentDir, '.lyzr_agent_id'))) {
-    info('Auto-detected adapter: lyzr (from .lyzr_agent_id)');
-    return 'lyzr';
-  }
-  if (existsSync(join(agentDir, '.github_models'))) {
-    info('Auto-detected adapter: github (from .github_models)');
-    return 'github';
-  }
-  if (existsSync(join(agentDir, 'opencode.json'))) {
-    info('Auto-detected adapter: opencode (from opencode.json)');
-    return 'opencode';
-  }
-
-  // 5. Default
+/** Step 5. above: the fallback adapter. */
+function defaultAdapter(): string {
   info('Using default adapter: claude');
   return 'claude';
 }

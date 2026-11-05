@@ -798,6 +798,17 @@ function writeVibeSubagentFile(sub: VibeSubagentImport, subDir: string): void {
 }
 
 
+/** --from format -> importer, all with the same (sourcePath, targetDir) signature. */
+const IMPORTERS = new Map<string, (sourcePath: string, targetDir: string) => void>([
+  ['claude', importFromClaude],
+  ['cursor', importFromCursor],
+  ['crewai', importFromCrewAI],
+  ['opencode', importFromOpenCode],
+  ['gemini', importFromGemini],
+  ['codex', importFromCodex],
+  ['vibe', importFromVibe],
+]);
+
 export const importCommand = new Command('import')
   .description('Import from other agent formats')
   .requiredOption('--from <format>', 'Source format (claude, cursor, crewai, opencode, gemini, codex, vibe)')
@@ -811,33 +822,13 @@ export const importCommand = new Command('import')
     info(`Source: ${sourcePath}`);
 
     try {
-      switch (options.from) {
-        case 'claude':
-          importFromClaude(sourcePath, targetDir);
-          break;
-        case 'cursor':
-          importFromCursor(sourcePath, targetDir);
-          break;
-        case 'crewai':
-          importFromCrewAI(sourcePath, targetDir);
-          break;
-        case 'opencode':
-          importFromOpenCode(sourcePath, targetDir);
-          break;
-        case 'gemini':
-          importFromGemini(sourcePath, targetDir);
-          break;
-        case 'codex':
-          importFromCodex(sourcePath, targetDir);
-          break;
-        case 'vibe':
-          importFromVibe(sourcePath, targetDir);
-          break;
-        default:
-          error(`Unknown format: ${options.from}`);
-          info('Supported formats: claude, cursor, crewai, opencode, gemini, codex, vibe');
-          process.exit(1);
+      const importer = IMPORTERS.get(options.from);
+      if (!importer) {
+        error(`Unknown format: ${options.from}`);
+        info('Supported formats: claude, cursor, crewai, opencode, gemini, codex, vibe');
+        process.exit(1);
       }
+      importer(sourcePath, targetDir);
 
       success('\nImport complete');
       info('Run `gitagent validate` to check the imported agent');
