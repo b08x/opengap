@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 
 import { exportToVibe, exportToVibeString, writeVibeBundle } from './vibe.js';
-import { parseToml } from '../utils/toml.js';
+import { parseToml, serializeToml, unescapeTomlString } from '../utils/toml.js';
 import {
   resolveApprovalFlags,
   buildVibeArgs,
@@ -788,5 +788,101 @@ describe('vibe security / STRIDE misuse scenarios (MS-01..MS-10)', () => {
     const str = exportToVibeString(dir); // completes too
     assert.ok(str.length > 0);
     rmFixture(dir);
+  });
+});
+
+describe('TOML parse-side escapes (config.toml / agents/*.toml value decoding; IM-02, IM-04, MS-06)', () => {
+  test('IM-02/IM-04: all basic escapes (\\t \\n \\r \\f \\b \\" \\\\) survive export and decode through parseToml', () => {
+    // Real content of an on-disk subagent SOUL.md, containing every simple escape class.
+    const soulBody = 'first line\nsecond\ttabbed "quoted" back\\slash ff\f bs\b cr\rdone';
+    const dir = makeAgentDir({ agentsBlock: FULL_AGENTS_BLOCK }); // creates agents/researcher/SOUL.md
+    writeFileSync(join(dir, 'agents', 'researcher', 'SOUL.md'), soulBody, 'utf-8');
+    const exp = exportToVibe(dir);
+    // The serialized TOML keeps the escape sequences raw in the file bytes…
+    assert.ok(exp.subagents[0].toml.includes('\\n'));
+    assert.ok(exp.subagents[0].toml.includes('\\"'));
+    assert.ok(exp.subagents[0].toml.includes('\\\\'));
+    // …and parsing them must decode back to the ORIGINAL body, character for character.
+    const doc = parseToml(exp.subagents[0].toml);
+    assert.equal(doc.prompt, soulBody);
+    assert.equal(doc.name, 'researcher');
+    rmFixture(dir);
+  });
+
+  test('IM-02: \\uXXXX and \\UXXXXXXXX escapes decode to the correct codepoints', () => {
+    const narrow = parseToml('accents = "caf\\u00e9"');
+    assert.equal(narrow.accents, 'café');
+    const wide = parseToml('smile = "grin \\U0001F600"');
+    assert.equal(wide.smile, 'grin ' + String.fromCodePoint(0x1f600));
+  });
+
+  test('MS-06: invalid \\u escapes abort importFromVibe naming the file — no silent mangling, no partial agent.yaml', () => {
+    const src = mkTmp('esc-ms6');
+    mkdirSync(join(src, '.vibe', 'agents'), { recursive: true });
+    writeFileSync(join(src, 'AGENTS.md'), '# escaped-agent\nA helpful agent.\n', 'utf-8');
+    writeFileSync(
+      join(src, '.vibe', 'agents', 'researcher.toml'),
+      'schemaVersion = 1\nagentType = "subagent"\nname = "researcher"\ndescription = "broken \\u12Z4 escape"\n',
+      'utf-8',
+    );
+    const target = join(mkTmp('esc-ms6t'), 'agent');
+    assert.throws(() => importFromVibe(src, target), /Failed to parse .*researcher\.toml.*Invalid TOML unicode escape/);
+    assert.ok(!existsSync(join(target, 'agent.yaml')), 'hostile escape must not produce a partial import');
+    rmFixture(src);
+    rmFixture(target);
+  });
+
+  test('MS-06: invalid escape chars and dangling backslashes fail loudly, inside and outside files', () => {
+    assert.throws(() => parseToml('x = "bad \\x41"'), /Invalid TOML escape sequence: \\x/);
+    assert.throws(() => parseToml('x = "too short \\u12"'), /Invalid TOML unicode escape/);
+    assert.throws(() => parseToml('x = "wide bad \\U0001G600"'), /Invalid TOML unicode escape/);
+    assert.throws(() => unescapeTomlString('abc\\'), /Dangling TOML escape/); // direct utility seam
+    assert.throws(() => parseToml('x = "trailing backslash \\'), /Unterminated TOML string/);
+  });
+
+  test('comments after values are stripped; hashes inside quoted strings are plain characters', () => {
+    assert.equal(parseToml('x = "v" # a comment').x, 'v');
+    assert.equal(parseToml('flag = true # trailing').flag, true);
+    assert.equal(parseToml('x = "a#b" # real comment').x, 'a#b');
+    assert.equal(parseToml('# full-line comment\ny = 2').y, 2);
+  });
+
+  test('escaped quotes do not close the string and do not turn a # into a comment mid-string', () => {
+    assert.equal(parseToml('x = "a\\"b"').x, 'a"b'); // IM-04: description "a\"b" round trip
+    assert.equal(parseToml('x = "hash \\" # not a comment"').x, 'hash " # not a comment');
+  });
+
+  test('quoted keys with escape sequences decode (and stay within the strict bare-key charset)', () => {
+    const doc = parseToml('"\\u0077idth" = 5'); // \u0077 === 'w'
+    assert.equal(doc.width, 5);
+    assert.throws(() => parseToml('"bad key" = 1'), /Invalid TOML key/); // strict charset unchanged
+  });
+
+  test('backslash outside a basic string is not an escape: literal strings keep it raw, bare values error loudly', () => {
+    assert.equal(parseToml("x = 'a\\nb'").x, 'a\\nb'); // literal string: backslash + n preserved verbatim
+    assert.throws(() => parseToml('x = \\foo'), /Invalid TOML value: \\/); // strict TOML: outside-quote backslash is an error
+    assert.throws(() => parseToml('a\\b = 1'), /Invalid TOML key/);
+  });
+
+  test('multi-line basic strings (\'\'\'/""") are unsupported and error clearly — never silently mangled', () => {
+    assert.throws(() => parseToml('x = """\nabc\n"""'), /Unterminated TOML string/);
+    assert.throws(() => parseToml("x = '''\nabc\n'''"), /Unterminated TOML literal string/);
+  });
+
+  test('arrays are escape-aware: escaped quotes/commas stay inside their item, escapes decode per item', () => {
+    const doc = parseToml('items = ["a\\nb", "c"]');
+    assert.deepEqual(doc.items, ['a\nb', 'c']); // escape decoded inside its item
+    const quoted = parseToml('items = ["q\\"uote", "c"]');
+    assert.deepEqual(quoted.items, ['q"uote', 'c']); // escaped quote does not end the item string
+    const trailing = parseToml('items = ["a", "b" ] # comment');
+    assert.deepEqual(trailing.items, ['a', 'b']);
+  });
+
+  test('the TOML serializer output stays pinned byte-for-byte (the fix touches parsing only)', () => {
+    assert.equal(serializeToml({ x: 'a\nb' }), 'x = "a\\nb"\n');
+    assert.equal(serializeToml({ x: 'tab\tquote"' }), 'x = "tab\\tquote\\""\n');
+    assert.equal(serializeToml({ x: '\u007f' }), 'x = "\\u007f"\n');
+    assert.equal(serializeToml({ model: { provider: 'mistral', model: 'mistral-large-latest' } }),
+      '\n[model]\nprovider = "mistral"\nmodel = "mistral-large-latest"\n');
   });
 });

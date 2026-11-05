@@ -144,23 +144,43 @@ function processTomlLine(
   return current;
 }
 
-/** Remove a trailing comment that is outside any quoted string. */
+/**
+ * Remove a trailing comment that is outside any quoted string.
+ * Escape pairs inside basic strings are preserved VERBATIM: the backslash and
+ * the escaped character are both copied (a lone trailing backslash is kept and
+ * rejected by the value parser), and the escaped character never toggles quote
+ * state or starts a comment, so the raw escape sequence reaches the value
+ * parser and the unescape chain executes.
+ */
 function stripTomlComment(line: string): string {
   let state = { inString: false, inLiteral: false };
   let out = '';
-  for (let i = 0; i < line.length; i++) {
+  let i = 0;
+  while (i < line.length) {
+    const pair = tomlEscapePairAt(line, i, state.inString);
+    if (pair !== null) {
+      out += pair;
+      i += 2;
+      continue;
+    }
     const ch = line[i];
-    if (skipsTomlEscapedChar(ch, state)) { i++; continue; }
     state = scanTomlQuote(ch, state.inString, state.inLiteral);
     if (startsTomlComment(ch, state)) return out;
     out += ch;
+    i++;
   }
   return out;
 }
 
-/** True when ch is an escaped character inside a basic string (dropped, and the next char is skipped). */
-function skipsTomlEscapedChar(ch: string, state: { inString: boolean; inLiteral: boolean }): boolean {
-  return ch === '\\' && state.inString;
+/**
+ * The escape pair (backslash + next char) at position i inside a basic string,
+ * or null when there is none. Outside a basic string a backslash is not an
+ * escape per strict TOML (it flows through to the key/value parsers, which
+ * reject it loudly).
+ */
+function tomlEscapePairAt(text: string, i: number, inString: boolean): string | null {
+  if (text[i] !== '\\' || !inString) return null;
+  return text[i] + (text[i + 1] ?? '');
 }
 
 /** True when a '#' outside any quoted string starts a comment. */
@@ -265,22 +285,48 @@ function parseTomlArray(raw: string): TomlScalar[] {
   return splitTomlArrayItems(inner).map(item => parseTomlValue(item) as TomlScalar);
 }
 
-/** Split array items on commas outside quoted strings. */
+/** True when a comma separates array items (outside any quoted string). */
+function isTomlArraySeparator(ch: string, state: { inString: boolean; inLiteral: boolean }): boolean {
+  return ch === ',' && !state.inString && !state.inLiteral;
+}
+
+/**
+ * Split array items on commas outside quoted strings. Escape pairs inside
+ * basic strings are kept verbatim in each item (an escaped quote or comma
+ * never ends the string or splits an item); items are parsed — and their
+ * escapes unescaped — by parseTomlValue.
+ */
 export function splitTomlArrayItems(inner: string): string[] {
   const items: string[] = [];
   let current = '';
   let state = { inString: false, inLiteral: false };
-  for (const ch of inner) {
-    if (ch === ',' && !state.inString && !state.inLiteral) {
-      items.push(current.trim());
-      current = '';
+  let i = 0;
+  while (i < inner.length) {
+    const pair = tomlEscapePairAt(inner, i, state.inString);
+    if (pair !== null) {
+      current += pair;
+      i += 2;
       continue;
     }
-    current += ch;
+    const ch = inner[i];
     state = scanTomlQuote(ch, state.inString, state.inLiteral);
+    current = accumulateTomlArrayItem(items, current, ch, state);
+    i++;
   }
   if (current.trim() !== '') items.push(current.trim());
   return items;
+}
+
+/** Push the accumulated item on a separator, otherwise keep accumulating. */
+function accumulateTomlArrayItem(
+  items: string[],
+  current: string,
+  ch: string,
+  state: { inString: boolean; inLiteral: boolean },
+): string {
+  if (!isTomlArraySeparator(ch, state)) return current + ch;
+  items.push(current.trim());
+  return '';
 }
 
 /** Resolve TOML basic-string escapes. */
