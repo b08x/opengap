@@ -12,6 +12,7 @@ import { runWithNanobot } from './nanobot.js';
 import { runWithLyzr } from './lyzr.js';
 import { runWithGitHub } from './github.js';
 import { runWithOpenCode } from './opencode.js';
+import { runWithVibe } from './vibe.js';
 import { error, info, success, label, heading, divider, warn } from '../utils/format.js';
 
 export interface GitRunOptions {
@@ -111,6 +112,9 @@ export async function runWithGit(
       case 'opencode':
         runWithOpenCode(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
         break;
+      case 'vibe':
+        runWithVibe(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
+        break;
       case 'lyzr':
         await runWithLyzr(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
         break;
@@ -132,6 +136,33 @@ export async function runWithGit(
   }
 }
 
+function detectAdapterFromFile(agentDir: string): string | null {
+  const adapterFile = join(agentDir, '.gitagent_adapter');
+  if (!existsSync(adapterFile)) return null;
+  const val = readFileSync(adapterFile, 'utf-8').trim().toLowerCase();
+  if (!val) return null;
+  info(`Detected adapter from .gitagent_adapter: ${val}`);
+  return val;
+}
+
+function detectAdapterFromModel(manifest: AgentManifest): string | null {
+  const model = manifest.model?.preferred;
+  if (!model) return null;
+  if (model.startsWith('claude')) {
+    info('Auto-detected adapter: claude (from model preference)');
+    return 'claude';
+  }
+  if (model.startsWith('gpt') || model.startsWith('o1') || model.startsWith('o3')) {
+    info('Auto-detected adapter: openai (from model preference)');
+    return 'openai';
+  }
+  if (model.startsWith('mistral') || model.startsWith('codestral')) {
+    info('Auto-detected adapter: vibe (from model preference)');
+    return 'vibe';
+  }
+  return null;
+}
+
 /**
  * Auto-detect the best adapter from the agent definition.
  *
@@ -140,32 +171,32 @@ export async function runWithGit(
  * 2. Model name hints (claude-* → claude, gpt-* → openai)
  * 3. Presence of framework-specific files (CLAUDE.md, .cursorrules, etc.)
  * 4. Default: claude
+ *//**
+ * Auto-detect the best adapter from the agent definition.
+ *
+ * Priority (OQ-1):
+ * 1. .gitagent_adapter file in the repo (explicit preference)
+ * 2. Model name hints (claude->claude, gpt/o1/o3->openai, mistral/codestral->vibe)
+ * 3. Vibe workspace marker (.vibe directory)
+ * 4. Presence of framework-specific files (CLAUDE.md, .cursorrules, etc.)
+ * 5. Default: claude
  */
-function detectAdapter(agentDir: string, manifest: AgentManifest): string {
+export function detectAdapter(agentDir: string, manifest: AgentManifest): string {
   // 1. Explicit adapter file
-  const adapterFile = join(agentDir, '.gitagent_adapter');
-  if (existsSync(adapterFile)) {
-    const val = readFileSync(adapterFile, 'utf-8').trim().toLowerCase();
-    if (val) {
-      info(`Detected adapter from .gitagent_adapter: ${val}`);
-      return val;
-    }
-  }
+  const fromFile = detectAdapterFromFile(agentDir);
+  if (fromFile) return fromFile;
 
   // 2. Model name hints
-  const model = manifest.model?.preferred;
-  if (model) {
-    if (model.startsWith('claude')) {
-      info('Auto-detected adapter: claude (from model preference)');
-      return 'claude';
-    }
-    if (model.startsWith('gpt') || model.startsWith('o1') || model.startsWith('o3')) {
-      info('Auto-detected adapter: openai (from model preference)');
-      return 'openai';
-    }
+  const fromModel = detectAdapterFromModel(manifest);
+  if (fromModel) return fromModel;
+
+  // 3. Vibe workspace marker (.vibe directory)
+  if (existsSync(join(agentDir, '.vibe'))) {
+    info('Auto-detected adapter: vibe (from .vibe directory)');
+    return 'vibe';
   }
 
-  // 3. Framework-specific file hints
+  // 4. Framework-specific file hints
   if (existsSync(join(agentDir, 'CLAUDE.md')) || existsSync(join(agentDir, '.claude'))) {
     info('Auto-detected adapter: claude (from CLAUDE.md/.claude)');
     return 'claude';
@@ -191,7 +222,7 @@ function detectAdapter(agentDir: string, manifest: AgentManifest): string {
     return 'opencode';
   }
 
-  // 4. Default
+  // 5. Default
   info('Using default adapter: claude');
   return 'claude';
 }

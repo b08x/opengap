@@ -312,7 +312,7 @@ Both `opengap` and `gitagent` refer to the same binary — use whichever you pre
 | `opengap validate [--compliance]` | Validate against spec and regulatory requirements |
 | `opengap info` | Display agent summary |
 | `opengap export --format <fmt>` | Export to other formats (see adapters below) |
-| `opengap import --from <fmt> <path>` | Import (`claude`, `cursor`, `crewai`, `opencode`) |
+| `opengap import --from <fmt> <path>` | Import (`claude`, `cursor`, `crewai`, `opencode`, `vibe`) |
 | `opengap run <source> --adapter <a>` | Run an agent from a git repo or local directory |
 | `opengap install` | Resolve and install git-based dependencies |
 | `opengap audit` | Generate compliance audit report |
@@ -371,6 +371,7 @@ Adapters are used by both `export` and `run`. Available adapters:
 | `codex` | OpenAI Codex CLI instructions (export only) |
 | `kiro` | Kiro agent format (export only) |
 | `gitclaw` | GitClaw agent format |
+| `vibe` | Mistral Vibe workspace (export, run, import) |
 
 ```bash
 # Export to system prompt
