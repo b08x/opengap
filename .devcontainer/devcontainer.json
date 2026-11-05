@@ -1,7 +1,7 @@
 {
   "name": "opengap",
   "image": "mcr.microsoft.com/devcontainers/typescript-node:22",
-  "workspaceFolder": "/workspaces/opengap",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "remoteUser": "root",
   "postCreateCommand": "npm ci",
   "customizations": {
