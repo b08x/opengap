@@ -72,7 +72,7 @@ The `VibeRunOptions` shape carries internal booleans (`autoApprove`, `smartAppro
 
 ### Auto-detection
 
-`gitagent run` without `-a` detects the adapter in this order:
+`gitagent run -a git` auto-detects the adapter in this order (`-a`/`--adapter` itself defaults to `claude`):
 `.gitagent_adapter` file > model hints (`claude*`→claude, `gpt`/`o1`/`o3`→openai, `mistral*`/`codestral*`→vibe) > `.vibe` directory present > other file hints (CLAUDE.md, `.cursorrules`, `crew.yaml`, `.lyzr_agent_id`, `.github_models`, `opencode.json`) > claude default.
 
 Session continuation flags (`--continue` / `--resume` / `--session-id`) are claude-adapter-only and rejected for vibe.
