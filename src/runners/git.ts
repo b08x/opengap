@@ -12,6 +12,7 @@ import { runWithNanobot } from './nanobot.js';
 import { runWithLyzr } from './lyzr.js';
 import { runWithGitHub } from './github.js';
 import { runWithOpenCode } from './opencode.js';
+import { runWithVibe } from './vibe.js';
 import { error, info, success, label, heading, divider, warn } from '../utils/format.js';
 
 export interface GitRunOptions {
@@ -111,6 +112,9 @@ export async function runWithGit(
       case 'opencode':
         runWithOpenCode(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
         break;
+      case 'vibe':
+        runWithVibe(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
+        break;
       case 'lyzr':
         await runWithLyzr(agentDir, manifest, { prompt: options.prompt, workspace: options.workspace });
         break;
@@ -132,66 +136,75 @@ export async function runWithGit(
   }
 }
 
+function detectAdapterFromFile(agentDir: string): string | null {
+  const adapterFile = join(agentDir, '.gitagent_adapter');
+  if (!existsSync(adapterFile)) return null;
+  const val = readFileSync(adapterFile, 'utf-8').trim().toLowerCase();
+  if (!val) return null;
+  info(`Detected adapter from .gitagent_adapter: ${val}`);
+  return val;
+}
+
+/** Model name prefixes -> adapter, in detection priority order (OQ-1). */
+const MODEL_PREFIX_ADAPTERS: ReadonlyArray<{ prefixes: readonly string[]; adapter: string }> = [
+  { prefixes: ['claude'], adapter: 'claude' },
+  { prefixes: ['gpt', 'o1', 'o3'], adapter: 'openai' },
+  { prefixes: ['mistral', 'codestral'], adapter: 'vibe' },
+];
+
+/** Filesystem markers -> adapter, in detection priority order (OQ-1). */
+const ADAPTER_FILE_HINTS: ReadonlyArray<{ files: readonly string[]; adapter: string; label: string }> = [
+  { files: ['.vibe'], adapter: 'vibe', label: '.vibe directory' },
+  { files: ['CLAUDE.md', '.claude'], adapter: 'claude', label: 'CLAUDE.md/.claude' },
+  { files: ['.cursorrules'], adapter: 'openai', label: '.cursorrules' },
+  { files: ['crew.yaml', 'crewai.yaml'], adapter: 'crewai', label: 'crew.yaml' },
+  { files: ['.lyzr_agent_id'], adapter: 'lyzr', label: '.lyzr_agent_id' },
+  { files: ['.github_models'], adapter: 'github', label: '.github_models' },
+  { files: ['opencode.json'], adapter: 'opencode', label: 'opencode.json' },
+];
+
+function detectAdapterFromModel(manifest: AgentManifest): string | null {
+  const model = manifest.model?.preferred;
+  if (!model) return null;
+  for (const entry of MODEL_PREFIX_ADAPTERS) {
+    if (entry.prefixes.some(prefix => model.startsWith(prefix))) {
+      info(`Auto-detected adapter: ${entry.adapter} (from model preference)`);
+      return entry.adapter;
+    }
+  }
+  return null;
+}
+
 /**
  * Auto-detect the best adapter from the agent definition.
  *
- * Priority:
+ * Priority (OQ-1):
  * 1. .gitagent_adapter file in the repo (explicit preference)
- * 2. Model name hints (claude-* → claude, gpt-* → openai)
- * 3. Presence of framework-specific files (CLAUDE.md, .cursorrules, etc.)
- * 4. Default: claude
+ * 2. Model name hints (claude->claude, gpt/o1/o3->openai, mistral/codestral->vibe)
+ * 3. Vibe workspace marker (.vibe directory)
+ * 4. Presence of framework-specific files (CLAUDE.md, .cursorrules, etc.)
+ * 5. Default: claude
  */
-function detectAdapter(agentDir: string, manifest: AgentManifest): string {
-  // 1. Explicit adapter file
-  const adapterFile = join(agentDir, '.gitagent_adapter');
-  if (existsSync(adapterFile)) {
-    const val = readFileSync(adapterFile, 'utf-8').trim().toLowerCase();
-    if (val) {
-      info(`Detected adapter from .gitagent_adapter: ${val}`);
-      return val;
+export function detectAdapter(agentDir: string, manifest: AgentManifest): string {
+  return detectAdapterFromFile(agentDir)
+    ?? detectAdapterFromModel(manifest)
+    ?? detectAdapterFromFileHints(agentDir)
+    ?? defaultAdapter();
+}
+
+/** Step 3./4. above: first matching filesystem marker wins. */
+function detectAdapterFromFileHints(agentDir: string): string | null {
+  for (const hint of ADAPTER_FILE_HINTS) {
+    if (hint.files.some(file => existsSync(join(agentDir, file)))) {
+      info(`Auto-detected adapter: ${hint.adapter} (from ${hint.label})`);
+      return hint.adapter;
     }
   }
+  return null;
+}
 
-  // 2. Model name hints
-  const model = manifest.model?.preferred;
-  if (model) {
-    if (model.startsWith('claude')) {
-      info('Auto-detected adapter: claude (from model preference)');
-      return 'claude';
-    }
-    if (model.startsWith('gpt') || model.startsWith('o1') || model.startsWith('o3')) {
-      info('Auto-detected adapter: openai (from model preference)');
-      return 'openai';
-    }
-  }
-
-  // 3. Framework-specific file hints
-  if (existsSync(join(agentDir, 'CLAUDE.md')) || existsSync(join(agentDir, '.claude'))) {
-    info('Auto-detected adapter: claude (from CLAUDE.md/.claude)');
-    return 'claude';
-  }
-  if (existsSync(join(agentDir, '.cursorrules'))) {
-    info('Auto-detected adapter: openai (from .cursorrules)');
-    return 'openai';
-  }
-  if (existsSync(join(agentDir, 'crew.yaml')) || existsSync(join(agentDir, 'crewai.yaml'))) {
-    info('Auto-detected adapter: crewai (from crew.yaml)');
-    return 'crewai';
-  }
-  if (existsSync(join(agentDir, '.lyzr_agent_id'))) {
-    info('Auto-detected adapter: lyzr (from .lyzr_agent_id)');
-    return 'lyzr';
-  }
-  if (existsSync(join(agentDir, '.github_models'))) {
-    info('Auto-detected adapter: github (from .github_models)');
-    return 'github';
-  }
-  if (existsSync(join(agentDir, 'opencode.json'))) {
-    info('Auto-detected adapter: opencode (from opencode.json)');
-    return 'opencode';
-  }
-
-  // 4. Default
+/** Step 5. above: the fallback adapter. */
+function defaultAdapter(): string {
   info('Using default adapter: claude');
   return 'claude';
 }
