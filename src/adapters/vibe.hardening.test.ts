@@ -9,7 +9,7 @@
  * real vibe binary (only throwaway stub scripts in fixture tmpdirs), no
  * network, no writes outside os.tmpdir() fixture directories.
  */
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
@@ -42,8 +42,23 @@ import { importFromVibe } from '../commands/import.js';
 
 const CLI = join(process.cwd(), 'dist', 'index.js');
 
+/**
+ * All fixture dirs created by this suite (VIBQA-1). Each is registered AT
+ * CREATION TIME, so the after() hook below removes it even when a test
+ * fails before reaching its rmFixture() call.
+ */
+const fixtureDirs: string[] = [];
+
+after(() => {
+  for (const dir of fixtureDirs) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+});
+
 function mkTmp(name: string): string {
-  return mkdtempSync(join(tmpdir(), `gitagent-vibe-hard-${name}-`));
+  const dir = mkdtempSync(join(tmpdir(), `gitagent-vibe-hard-${name}-`));
+  fixtureDirs.push(dir); // register the cleanup immediately after creation
+  return dir;
 }
 
 function rmFixture(dir: string): void {
@@ -155,6 +170,7 @@ function makeVibeSourceFixture(opts: {
 
 function makeStubBin(name: string, script: string): string {
   const bin = mkdtempSync(join(tmpdir(), `gitagent-vibe-stub-${name}-`));
+  fixtureDirs.push(bin); // register the cleanup immediately after creation
   writeFileSync(join(bin, 'vibe'), script, 'utf-8');
   chmodSync(join(bin, 'vibe'), 0o755);
   return bin;

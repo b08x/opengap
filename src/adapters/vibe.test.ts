@@ -11,7 +11,7 @@
  * No test invokes a real `vibe` binary, requires network access, or writes
  * outside its fixture directories under os.tmpdir() (TST-03).
  */
-import { test, describe } from 'node:test';
+import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mkdtempSync,
@@ -59,8 +59,28 @@ function runCli(args: string[]): SpawnSyncReturns<string> {
   return { ...result, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
+/**
+ * All fixture dirs created by this suite (VIBQA-1). Each is registered AT
+ * CREATION TIME, so the after() hook below removes it even when a test
+ * fails before reaching its rmFixture() call.
+ */
+const fixtureDirs: string[] = [];
+
+after(() => {
+  for (const dir of fixtureDirs) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+});
+
 function mkTmp(name: string): string {
-  return mkdtempSync(join(tmpdir(), `gitagent-vibe-test-${name}-`));
+  const dir = mkdtempSync(join(tmpdir(), `gitagent-vibe-test-${name}-`));
+  fixtureDirs.push(dir); // register the cleanup immediately after creation
+  return dir;
+}
+
+/** Register a non-mkTmp temp dir (e.g. a runner workspace) for the same guaranteed teardown. */
+function trackFixture(dir: string): void {
+  fixtureDirs.push(dir);
 }
 
 interface AgentOpts {
@@ -288,6 +308,7 @@ describe('vibe runner: workspace + argv seams (RUN-01..RUN-09; TST-03)', () => {
     const dir = makeFullAgentDir();
     const exp = exportToVibe(dir);
     const workspace = prepareVibeWorkspace(dir, exp);
+    trackFixture(workspace); // RUN-09 cleanup stays guaranteed even if an assert below fails
     assert.match(workspace, /gitagent-vibe-[0-9a-f]{16}/);
     assert.ok(existsSync(join(workspace, 'AGENTS.md')));
     assert.ok(existsSync(join(workspace, '.vibe', 'config.toml')));
