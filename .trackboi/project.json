@@ -1,0 +1,17 @@
+{
+	"version": 1,
+	"name": "opengap",
+	"people": [
+		{
+			"id": "person_01M6PYBE295RTYM9NS2BCBGVQW",
+			"displayName": "Robert Pannick",
+			"gitEmails": [
+				"rwpannick@gmail.com"
+			],
+			"gitNames": [
+				"Robert Pannick"
+			]
+		}
+	],
+	"agents": []
+}

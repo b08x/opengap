@@ -1,0 +1,24 @@
+{
+	"id": "default",
+	"version": 1,
+	"name": "opengap",
+	"columns": [
+		{
+			"id": "todo",
+			"name": "To Do"
+		},
+		{
+			"id": "doing",
+			"name": "Doing"
+		},
+		{
+			"id": "done",
+			"name": "Done"
+		},
+		{
+			"id": "backlog",
+			"name": "Backlog"
+		}
+	],
+	"customFields": []
+}
