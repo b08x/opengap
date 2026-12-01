@@ -7,3 +7,6 @@ dist/
 site/
 site-v2/
 .claude/
+
+.idea/
+.trackboi/
