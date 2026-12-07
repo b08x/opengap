@@ -11,3 +11,10 @@ export { exportToGeminiString, exportToGemini } from './gemini.js';
 export { exportToCodexString, exportToCodex } from './codex.js';
 export { exportToKiroString, exportToKiro } from './kiro.js';
 export { exportToGitclawString, exportToGitclaw } from './gitclaw.js';
+export {
+  exportToAntigravity,
+  type AntigravityExportMode,
+  type AntigravityExportOptions,
+  type AntigravityExportResult,
+  type AntigravityInstallScope,
+} from './antigravity.js';

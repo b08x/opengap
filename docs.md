@@ -432,7 +432,8 @@ opengap export [options]
 |--------|---------|-------------|
 | `-f, --format <format>` | *(required)* | Export format (see table below) |
 | `-d, --dir <dir>` | `.` | Agent directory |
-| `-o, --output <path>` | stdout | Output file path |
+| `-o, --output <path>` | stdout *(single-file)* / `./<agent-name>-antigravity/` *(`antigravity`)* | Output file or directory path |
+| `--install <scope>` | — | Install target for `antigravity` (`workspace` or `global`) |
 
 **Supported formats:**
 
@@ -446,6 +447,7 @@ opengap export [options]
 | `nanobot` | JSON + Markdown | Nanobot config.json + system prompt |
 | `lyzr` | JSON | Lyzr Studio API payload (agent creation) |
 | `github` | JSON | GitHub Models API chat completions payload |
+| `antigravity` | Directory / Plugin | Antigravity CLI standalone artifacts or multi-agent plugin |
 
 ```bash
 # Print system prompt to terminal
@@ -465,6 +467,18 @@ opengap export --format github -d ./examples/standard
 
 # Export CrewAI config
 opengap export --format crewai -d ./examples/standard
+
+# Export Antigravity artifacts to ./<agent-name>-antigravity/
+opengap export -f antigravity -d ./my-agent
+
+# Export Antigravity artifacts to a custom directory
+opengap export -f antigravity -d ./my-agent -o ./out
+
+# Install Antigravity export into workspace (.agents/ or .agents/plugins/<name>/)
+opengap export -f antigravity -d ./my-agent --install workspace
+
+# Install Antigravity export globally (~/.gemini/config/ or ~/.gemini/config/plugins/<name>/)
+opengap export -f antigravity -d ./my-agent --install global
 ```
 
 ---
@@ -885,6 +899,34 @@ GitHub Models API payload (OpenAI-compatible chat completions). Returns JSON wit
 | `mistral-*`, `Mistral-*` | `mistralai/` |
 | `gemini-*` | `google/` |
 | `deepseek-*`, `DeepSeek-*` | `deepseek/` |
+
+### antigravity
+
+Antigravity CLI directory or plugin format. Automatically selects export mode based on whether sub-agents are defined:
+
+- **Standalone mode** (no `agents/<subagent>/agent.yaml` subdirectories) — emits standalone artifacts:
+  - `agents/<name>.md` — agent manifest frontmatter (`mainAgent: true`, `subagent: false`, optional `model`, `skills`, `rules`) and `# System Prompt` body from `SOUL.md` and `PROMPT.md`
+  - `skills/<skill>/` — skill directories copied recursively from `skills/`
+  - `commands/<workflow>.md` — workflow definitions converted from `workflows/*.yaml`
+  - `rules/<name>.md` — rules and compliance constraints from `RULES.md` and `agent.yaml` `compliance` (when present)
+- **Multi-agent plugin mode** (`agents/<subagent>/agent.yaml` subdirectories present) — emits a complete Antigravity CLI plugin:
+  - Everything in standalone mode, plus:
+  - `plugin.json` — plugin manifest (`$schema`, `name`, `displayName`, `version`, `description`, optional `author`, `skills`, `agents`)
+  - `agents/<name>.md` (orchestrator with `agents` delegation list) and `agents/<subagent>.md` (`mainAgent: false`, `subagent: true`, including sub-agent `RULES.md` when present)
+  - `rules/duties.md` — segregation of duties matrix from `DUTIES.md` (when present)
+  - `mcp_config.json` — MCP server definitions from `agent.yaml` `mcp_servers` and `tools/*.yaml` (`type: mcp`) (when present)
+  - `hooks.json` — optional lifecycle hook definitions mapped from `hooks/hooks.yaml` (when present)
+
+**Target directory resolution** (in precedence order):
+
+| Option / Scope | Standalone Target | Multi-Agent Plugin Target |
+|----------------|-------------------|---------------------------|
+| `-o, --output <dir>` | `<dir>/` | `<dir>/` |
+| `--install workspace` | `.agents/` | `.agents/plugins/<name>/` |
+| `--install global` | `~/.gemini/config/` | `~/.gemini/config/plugins/<name>/` |
+| *(default)* | `./<name>-antigravity/` | `./<name>-antigravity/` |
+
+See [`docs/adapters/antigravity.md`](docs/adapters/antigravity.md) for full field and schema mapping.
 
 ---
 
@@ -1409,7 +1451,8 @@ gitagent/
 │   │   ├── openclaw.ts             # OpenClaw workspace
 │   │   ├── nanobot.ts              # Nanobot config
 │   │   ├── lyzr.ts                 # Lyzr Studio API payload
-│   │   └── github.ts               # GitHub Models payload
+│   │   ├── github.ts               # GitHub Models payload
+│   │   └── antigravity.ts          # Antigravity CLI standalone / plugin
 │   ├── runners/
 │   │   ├── claude.ts               # Spawns Claude Code CLI
 │   │   ├── openai.ts               # Spawns Python with OpenAI SDK
