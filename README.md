@@ -371,10 +371,14 @@ Adapters are used by both `export` and `run`. Available adapters:
 | `codex` | OpenAI Codex CLI instructions (export only) |
 | `kiro` | Kiro agent format (export only) |
 | `gitclaw` | GitClaw agent format |
+| `antigravity` | Antigravity CLI standalone agent or multi-agent plugin (`--install workspace\|global`, export only) |
 
 ```bash
 # Export to system prompt
 opengap export --format system-prompt
+
+# Export to Antigravity CLI (standalone or multi-agent plugin)
+opengap export -f antigravity --install workspace
 
 # Run an agent directly
 opengap run ./my-agent --adapter lyzr
