@@ -368,7 +368,7 @@ Adapters are used by both `export` and `run`. Available adapters:
 | `nanobot` | Nanobot format |
 | `cursor` | Cursor `.cursor/rules/*.mdc` files |
 | `copilot` | GitHub Copilot instructions (export only) |
-| `codex` | OpenAI Codex CLI instructions (export only) |
+| `codex` | OpenAI Codex CLI standalone agent or multi-agent plugin (`--install workspace\|global`, export only) |
 | `kiro` | Kiro agent format (export only) |
 | `gitclaw` | GitClaw agent format |
 | `antigravity` | Antigravity CLI standalone agent or multi-agent plugin (`--install workspace\|global`, export only) |
@@ -376,6 +376,9 @@ Adapters are used by both `export` and `run`. Available adapters:
 ```bash
 # Export to system prompt
 opengap export --format system-prompt
+
+# Export to OpenAI Codex CLI (standalone or multi-agent plugin)
+opengap export -f codex --install workspace
 
 # Export to Antigravity CLI (standalone or multi-agent plugin)
 opengap export -f antigravity --install workspace

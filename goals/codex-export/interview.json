@@ -1,0 +1,103 @@
+{
+  "stage": "interview",
+  "title": "Codex Standalone & Plugin Export",
+  "goalSlug": "codex-export",
+  "questions": [
+    {
+      "id": "cli-format",
+      "prompt": "How should this integrate with the existing `opengap export -f codex` command?",
+      "description": "Currently `-f codex` outputs a single combined `AGENTS.md` + `codex.json` string to stdout (or a single file with `-o`). Meanwhile, `-f antigravity` writes a directory structure (`standalone` or `plugin`) with `-o <dir>` and `--install workspace|global`.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Upgrade `-f codex` to emit the new directory-based standalone/plugin export (matching `-f antigravity` with `-o` and `--install`), while keeping `exportToCodexString()` or a legacy flag if needed.",
+      "recommendedOptionIds": ["upgrade-codex"],
+      "options": [
+        {
+          "id": "upgrade-codex",
+          "label": "Upgrade `-f codex` to directory export (standalone or plugin, supporting `-o` and `--install`)"
+        },
+        {
+          "id": "new-format",
+          "label": "Keep `-f codex` as legacy string output and add a new format (e.g., `-f codex-plugin`)"
+        },
+        {
+          "id": "hybrid-output",
+          "label": "Emit directory when `-o` or `--install` is passed; print summary/combined output to stdout otherwise"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "multi-agent-plugin-roles",
+      "prompt": "How should multi-agent OpenGAP sub-agents (`agents/`) be handled in a Codex plugin export?",
+      "description": "In `/openai/codex`, `.codex-plugin/plugin.json` bundles `skills/`, `mcpServers` (`.mcp.json`), `apps`, and `hooks`, but Codex plugins do not natively bundle `[agents]` / `agents/*.toml` role definitions (which Codex loads from `.codex/agents/*.toml` or `~/.codex/agents/*.toml`).",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Emit the `.codex-plugin/plugin.json` plugin bundle (skills, `.mcp.json`, hooks) AND emit `.codex/agents/*.toml` role files alongside/at the target so multi-agent sub-agents work natively in Codex.",
+      "recommendedOptionIds": ["plugin-plus-agent-tomls"],
+      "options": [
+        {
+          "id": "plugin-plus-agent-tomls",
+          "label": "Emit plugin bundle (`.codex-plugin/plugin.json`, `skills/`, `.mcp.json`, `hooks`) PLUS `.codex/agents/*.toml` role files"
+        },
+        {
+          "id": "subagents-as-skills",
+          "label": "Convert sub-agents into skills inside the plugin's `skills/` directory so everything lives strictly inside the plugin"
+        },
+        {
+          "id": "strict-plugin-only",
+          "label": "Emit only `.codex-plugin/plugin.json` + `skills/` + `.mcp.json` + `hooks` (skip `agents/*.toml`)"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "workflows-to-commands",
+      "prompt": "How should OpenGAP `workflows/*.yaml` be exported as Codex commands?",
+      "description": "In the latest `/openai/codex` codebase, legacy custom prompts/commands were migrated to Codex Skills (invoked via `$skill-name` with `SKILL.md`).",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Export `workflows/*.yaml` as Codex skills (`skills/<workflow-name>/SKILL.md`) so they are invokable via `$workflow-name` in Codex.",
+      "recommendedOptionIds": ["workflows-as-skills"],
+      "options": [
+        {
+          "id": "workflows-as-skills",
+          "label": "Export workflows as Codex `SKILL.md` skills (invoked via `$name`)"
+        },
+        {
+          "id": "workflows-as-prompts",
+          "label": "Export workflows as markdown prompt files (e.g., `prompts/<name>.md`)"
+        },
+        {
+          "id": "both-skills-and-prompts",
+          "label": "Emit both `SKILL.md` skills and `prompts/<name>.md`"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "install-and-marketplace",
+      "prompt": "Which install scopes and marketplace registration should be supported?",
+      "description": "Codex discovers standalone skills from `.agents/skills/` (or `.codex/skills/`), agents from `.codex/agents/*.toml`, and local plugins via `.agents/plugins/marketplace.json`.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "Support `--install workspace` and `--install global` (matching `antigravity`), plus generate/update `.agents/plugins/marketplace.json` for local plugin discovery.",
+      "recommendedOptionIds": ["install-workspace", "install-global", "marketplace-json"],
+      "options": [
+        {
+          "id": "install-workspace",
+          "label": "`--install workspace` (writes into repo `.codex/` and `.agents/`)"
+        },
+        {
+          "id": "install-global",
+          "label": "`--install global` (writes into `~/.codex/` and `~/.agents/`)"
+        },
+        {
+          "id": "marketplace-json",
+          "label": "Generate/register local plugin entry in `.agents/plugins/marketplace.json`"
+        },
+        {
+          "id": "agents-md",
+          "label": "Also generate/update root `AGENTS.md` with main agent instructions"
+        }
+      ],
+      "required": true
+    }
+  ]
+}

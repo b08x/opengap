@@ -12,7 +12,8 @@ import {
   exportToOpenCodeString,
   exportToCursorString,
   exportToGeminiString,
-  exportToCodexString,
+  exportToCodexBundle,
+  type CodexInstallScope,
   exportToKiroString,
   exportToGitclawString,
   exportToAntigravity,
@@ -28,12 +29,22 @@ interface ExportOptions {
   install: string | undefined;
 }
 
+function parseInstallScope(install: string | undefined): (CodexInstallScope & AntigravityInstallScope) | undefined {
+  if (install === undefined) return undefined;
+  if (install !== 'workspace' && install !== 'global') {
+    error(`Invalid --install scope: ${install}`);
+    info('Supported scopes: workspace, global');
+    process.exit(1);
+  }
+  return install;
+}
+
 export const exportCommand = new Command('export')
   .description('Export agent to other formats')
   .requiredOption('-f, --format <format>', 'Export format (system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity)')
   .option('-d, --dir <dir>', 'Agent directory', '.')
   .option('-o, --output <output>', 'Output file or directory path')
-  .option('--install <scope>', 'Install target for antigravity format (workspace, global)')
+  .option('--install <scope>', 'Install target for codex/antigravity format (workspace, global)')
   .action(async (options: ExportOptions) => {
     const dir = resolve(options.dir);
 
@@ -80,9 +91,18 @@ export const exportCommand = new Command('export')
         case 'gemini':
           result = exportToGeminiString(dir);
           break;
-        case 'codex':
-          result = exportToCodexString(dir);
-          break;
+        case 'codex': {
+          const install = parseInstallScope(options.install);
+          const exported = exportToCodexBundle(dir, {
+            outputDir: options.output,
+            install,
+          });
+          success(`Exported ${exported.agentName} (${exported.mode}) to ${exported.outputDir}`);
+          for (const file of exported.files) {
+            console.log(`  ${file}`);
+          }
+          return;
+        }
         case 'kiro':
           result = exportToKiroString(dir);
           break;
@@ -90,15 +110,7 @@ export const exportCommand = new Command('export')
           result = exportToGitclawString(dir);
           break;
         case 'antigravity': {
-          let install: AntigravityInstallScope | undefined;
-          if (options.install !== undefined) {
-            if (options.install !== 'workspace' && options.install !== 'global') {
-              error(`Invalid --install scope: ${options.install}`);
-              info('Supported scopes: workspace, global');
-              process.exit(1);
-            }
-            install = options.install;
-          }
+          const install = parseInstallScope(options.install);
           const exported = exportToAntigravity(dir, {
             outputDir: options.output,
             install,

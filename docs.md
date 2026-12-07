@@ -432,8 +432,8 @@ opengap export [options]
 |--------|---------|-------------|
 | `-f, --format <format>` | *(required)* | Export format (see table below) |
 | `-d, --dir <dir>` | `.` | Agent directory |
-| `-o, --output <path>` | stdout *(single-file)* / `./<agent-name>-antigravity/` *(`antigravity`)* | Output file or directory path |
-| `--install <scope>` | — | Install target for `antigravity` (`workspace` or `global`) |
+| `-o, --output <path>` | stdout *(single-file)* / `./<agent-name>-codex/` *(`codex`)*, `./<agent-name>-antigravity/` *(`antigravity`)* | Output file or directory path |
+| `--install <scope>` | — | Install target for `codex` or `antigravity` (`workspace` or `global`) |
 
 **Supported formats:**
 
@@ -448,6 +448,7 @@ opengap export [options]
 | `lyzr` | JSON | Lyzr Studio API payload (agent creation) |
 | `github` | JSON | GitHub Models API chat completions payload |
 | `antigravity` | Directory / Plugin | Antigravity CLI standalone artifacts or multi-agent plugin |
+| `codex` | Directory / Plugin | OpenAI Codex CLI standalone artifacts or multi-agent plugin |
 
 ```bash
 # Print system prompt to terminal
@@ -479,6 +480,18 @@ opengap export -f antigravity -d ./my-agent --install workspace
 
 # Install Antigravity export globally (~/.gemini/config/ or ~/.gemini/config/plugins/<name>/)
 opengap export -f antigravity -d ./my-agent --install global
+
+# Export Codex artifacts to ./<agent-name>-codex/
+opengap export -f codex -d ./my-agent
+
+# Export Codex artifacts to a custom directory
+opengap export -f codex -d ./my-agent -o ./out
+
+# Install Codex export into workspace (.codex/ + .agents/ or .codex/plugins/<name>/)
+opengap export -f codex -d ./my-agent --install workspace
+
+# Install Codex export globally (~/.codex/ + ~/.agents/ or ~/.codex/plugins/<name>/)
+opengap export -f codex -d ./my-agent --install global
 ```
 
 ---
@@ -927,6 +940,33 @@ Antigravity CLI directory or plugin format. Automatically selects export mode ba
 | *(default)* | `./<name>-antigravity/` | `./<name>-antigravity/` |
 
 See [`docs/adapters/antigravity.md`](docs/adapters/antigravity.md) for full field and schema mapping.
+
+### codex
+
+OpenAI Codex CLI directory or plugin format. Automatically selects export mode based on whether sub-agents are defined:
+
+- **Standalone mode** (no `agents/<subagent>/agent.yaml` subdirectories) — emits standalone artifacts:
+  - `<name>.toml` — Codex custom agent TOML (`name`, `description`, optional `model`, and `developer_instructions` from `SOUL.md`, `PROMPT.md`, `RULES.md`, `DUTIES.md`, and `agent.yaml` `compliance`)
+  - `skills/<name>/SKILL.md` — skill directories copied recursively from `skills/` plus workflow definitions converted from `workflows/*.yaml`
+  - `AGENTS.md` — concatenated Codex instructions from `SOUL.md`, `RULES.md`, `DUTIES.md`, skills, `tools/*.yaml`, `always_load` knowledge documents, and `compliance` constraints
+- **Multi-agent plugin mode** (`agents/<subagent>/agent.yaml` subdirectories present) — emits a Codex CLI plugin bundle:
+  - `.codex-plugin/plugin.json` — plugin manifest (`name`, `version`, `description`, optional `author`, and relative paths to `skills`, `mcpServers`, and `hooks` when present)
+  - `skills/<name>/SKILL.md` — skill directories from `skills/` and converted `workflows/*.yaml`
+  - `.mcp.json` — MCP server definitions (`mcpServers`) from `agent.yaml` `mcp_servers` and `tools/*.yaml` (`type: mcp`) (when present)
+  - `hooks.json` — optional lifecycle hook definitions mapped from `hooks/hooks.yaml` (when present)
+  - `.codex/agents/*.toml` — companion custom agent role files for the root agent and each sub-agent (sub-agents inherit root `model.preferred` if unset)
+  - `.agents/plugins/marketplace.json` — non-destructively registers or updates the local plugin entry
+
+**Target directory resolution** (in precedence order):
+
+| Option / Scope | Standalone Target | Multi-Agent Plugin Target |
+|----------------|-------------------|---------------------------|
+| `-o, --output <dir>` | `<dir>/` | `<dir>/` |
+| `--install workspace` | `.codex/agents/<name>.toml`, `.agents/skills/`, `AGENTS.md` | `.codex/plugins/<name>/` *(+ `.codex/agents/`, `.agents/plugins/marketplace.json`)* |
+| `--install global` | `~/.codex/agents/<name>.toml`, `~/.agents/skills/`, `~/.codex/AGENTS.md` | `~/.codex/plugins/<name>/` *(+ `~/.codex/agents/`, `~/.agents/plugins/marketplace.json`)* |
+| *(default)* | `./<name>-codex/` | `./<name>-codex/` |
+
+See [`docs/adapters/codex.md`](docs/adapters/codex.md) for full field and schema mapping.
 
 ---
 
@@ -1452,7 +1492,8 @@ gitagent/
 │   │   ├── nanobot.ts              # Nanobot config
 │   │   ├── lyzr.ts                 # Lyzr Studio API payload
 │   │   ├── github.ts               # GitHub Models payload
-│   │   └── antigravity.ts          # Antigravity CLI standalone / plugin
+│   │   ├── antigravity.ts          # Antigravity CLI standalone / plugin
+│   │   └── codex.ts                # OpenAI Codex CLI standalone / plugin
 │   ├── runners/
 │   │   ├── claude.ts               # Spawns Claude Code CLI
 │   │   ├── openai.ts               # Spawns Python with OpenAI SDK

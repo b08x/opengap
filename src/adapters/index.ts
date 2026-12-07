@@ -8,7 +8,15 @@ export { exportToCopilotString, exportToCopilot } from './copilot.js';
 export { exportToOpenCodeString, exportToOpenCode } from './opencode.js';
 export { exportToCursorString, exportToCursor } from './cursor.js';
 export { exportToGeminiString, exportToGemini } from './gemini.js';
-export { exportToCodexString, exportToCodex } from './codex.js';
+export {
+  exportToCodexString,
+  exportToCodex,
+  exportToCodexBundle,
+  type CodexExportMode,
+  type CodexExportOptions,
+  type CodexExportResult,
+  type CodexInstallScope,
+} from './codex.js';
 export { exportToKiroString, exportToKiro } from './kiro.js';
 export { exportToGitclawString, exportToGitclaw } from './gitclaw.js';
 export {
