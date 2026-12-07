@@ -15,6 +15,8 @@ import {
   exportToCodexString,
   exportToKiroString,
   exportToGitclawString,
+  exportToAntigravity,
+  type AntigravityInstallScope,
 } from '../adapters/index.js';
 import { exportToLyzrString } from '../adapters/lyzr.js';
 import { exportToGitHubString } from '../adapters/github.js';
@@ -23,13 +25,15 @@ interface ExportOptions {
   format: string;
   dir: string;
   output: string | undefined;
+  install: string | undefined;
 }
 
 export const exportCommand = new Command('export')
   .description('Export agent to other formats')
-  .requiredOption('-f, --format <format>', 'Export format (system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw)')
+  .requiredOption('-f, --format <format>', 'Export format (system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity)')
   .option('-d, --dir <dir>', 'Agent directory', '.')
-  .option('-o, --output <output>', 'Output file path')
+  .option('-o, --output <output>', 'Output file or directory path')
+  .option('--install <scope>', 'Install target for antigravity format (workspace, global)')
   .action(async (options: ExportOptions) => {
     const dir = resolve(options.dir);
 
@@ -85,9 +89,29 @@ export const exportCommand = new Command('export')
         case 'gitclaw':
           result = exportToGitclawString(dir);
           break;
+        case 'antigravity': {
+          let install: AntigravityInstallScope | undefined;
+          if (options.install !== undefined) {
+            if (options.install !== 'workspace' && options.install !== 'global') {
+              error(`Invalid --install scope: ${options.install}`);
+              info('Supported scopes: workspace, global');
+              process.exit(1);
+            }
+            install = options.install;
+          }
+          const exported = exportToAntigravity(dir, {
+            outputDir: options.output,
+            install,
+          });
+          success(`Exported ${exported.agentName} (${exported.mode}) to ${exported.outputDir}`);
+          for (const file of exported.files) {
+            console.log(`  ${file}`);
+          }
+          return;
+        }
         default:
           error(`Unknown format: ${options.format}`);
-          info('Supported formats: system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw');
+          info('Supported formats: system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity');
           process.exit(1);
       }
 
