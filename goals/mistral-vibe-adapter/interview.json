@@ -1,0 +1,65 @@
+{
+  "stage": "interview",
+  "title": "Mistral Vibe Adapter Implementation Scope & Architecture",
+  "goalSlug": "mistral-vibe-adapter",
+  "questions": [
+    {
+      "id": "features_in_scope",
+      "prompt": "Which Mistral Vibe integration capabilities should be included in scope?",
+      "description": "Select all components that should be implemented for the mistral-vibe adapter.",
+      "answerMode": "multi-custom",
+      "recommendedAnswer": "Exporter, CLI runner, auto-detection, workspace import, and tests/docs.",
+      "recommendedOptionIds": ["export", "runner", "detection", "import", "docs_tests"],
+      "options": [
+        { "id": "export", "label": "Export: gitagent export -f vibe (generates AGENTS.md, .vibe/config.toml, .vibe/agents, .vibe/mcp.json)" },
+        { "id": "runner", "label": "Runner: gitagent run -a vibe (prepares workspace, maps compliance to approval flags, spawns vibe CLI)" },
+        { "id": "detection", "label": "Auto-detection: detectAdapter recognizes mistral/codestral models and .vibe folders" },
+        { "id": "import", "label": "Import: gitagent import --from vibe (reconstructs agent.yaml, skills, and subagents from a .vibe workspace)" },
+        { "id": "docs_tests", "label": "Documentation & Tests: docs/adapters/vibe.md and unit/integration test suites" }
+      ],
+      "required": true
+    },
+    {
+      "id": "subagents_and_skills_mapping",
+      "prompt": "How should GitAgent subagents and skills be structured for Mistral Vibe export?",
+      "description": "Mistral Vibe supports native agent files (.vibe/agents/<name>.toml) or packaged plugins (plugin.json with ai.mistral.vibe/agents).",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Export subagents as .vibe/agents/<name>.toml and skills as .vibe/skills/<name>/SKILL.md in the workspace.",
+      "recommendedOptionIds": ["native_workspace"],
+      "options": [
+        { "id": "native_workspace", "label": "Native Workspace: Write subagents to .vibe/agents/<name>.toml (schemaVersion=1, agent_type='subagent') and skills to .vibe/skills/<name>/SKILL.md" },
+        { "id": "plugin_package", "label": "Plugin Format: Package as a full Vibe plugin with plugin.json, ai.mistral.vibe/agents, and skills/" },
+        { "id": "hybrid", "label": "Workspace default with optional plugin manifest generation" }
+      ],
+      "required": true
+    },
+    {
+      "id": "approval_and_compliance_mapping",
+      "prompt": "How should GitAgent supervision and compliance map to Mistral Vibe tool approval modes?",
+      "description": "GitAgent has human_in_the_loop (always, conditional, none, advisory). Vibe CLI has --auto-approve / --yolo, --smart-approve, and interactive prompts.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Map manifest compliance (none -> --auto-approve, conditional/advisory -> --smart-approve, always -> default prompts) with CLI flag override support.",
+      "recommendedOptionIds": ["compliance_and_cli_flags"],
+      "options": [
+        { "id": "compliance_and_cli_flags", "label": "Map manifest compliance (none -> --auto-approve, conditional/advisory -> --smart-approve) with CLI override flags (--auto-approve/--yolo)" },
+        { "id": "strict_manifest_only", "label": "Strictly derive approval mode from manifest compliance" },
+        { "id": "cli_flag_only", "label": "Only pass approval flags when explicitly supplied to gitagent run" }
+      ],
+      "required": true
+    },
+    {
+      "id": "mcp_servers_mapping",
+      "prompt": "How should MCP servers defined in agent.yaml be passed to Mistral Vibe?",
+      "description": "Mistral Vibe supports mcp.json / .vibe/mcp.json and tool instructions in AGENTS.md.",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Write .vibe/mcp.json with standard mcpServers configuration and summarize MCP tools in AGENTS.md.",
+      "recommendedOptionIds": ["both_mcp_json_and_agents_md"],
+      "options": [
+        { "id": "both_mcp_json_and_agents_md", "label": "Generate .vibe/mcp.json and document available tools/servers in AGENTS.md" },
+        { "id": "mcp_json_only", "label": "Generate .vibe/mcp.json only (let Vibe discover tools natively via MCP)" },
+        { "id": "agents_md_only", "label": "Summarize tools in AGENTS.md without generating mcp.json" }
+      ],
+      "required": true
+    }
+  ]
+}

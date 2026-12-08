@@ -1,0 +1,103 @@
+{
+  "stage": "facts",
+  "title": "Mistral Vibe Adapter Facts Review",
+  "goalSlug": "mistral-vibe-adapter",
+  "facts": [
+    {
+      "id": "fact-adapter-export-structure",
+      "text": "src/adapters/vibe.ts implements exportToVibe and exportToVibeString, generating AGENTS.md, .vibe/config.toml, .vibe/mcp.json, .vibe/agents/<name>.toml, and .vibe/skills/.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-cli-export-command",
+      "text": "commands/export.ts supports -f vibe / --format vibe, serializing the agent into Mistral Vibe artifacts or writing to an output file.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-subagent-toml-generation",
+      "text": "GitAgent subagents are exported to .vibe/agents/<name>.toml adhering to Mistral Vibe schemaVersion=1 and agentType='subagent', with support for optional plugin manifest packaging.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-skill-sync",
+      "text": "Agent skills are synced into .vibe/skills/<name>/SKILL.md preserving Agent Skills frontmatter and instructions.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-mcp-servers-config",
+      "text": "MCP server definitions in agent.yaml are serialized to .vibe/mcp.json with standard mcpServers object, and documented with tool guidelines in AGENTS.md.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-config-toml-mapping",
+      "text": ".vibe/config.toml is populated with default_agent, skill_paths, enabled_skills, and model settings derived from agent.yaml.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-runner-workspace-prep",
+      "text": "src/runners/vibe.ts implements runWithVibe, preparing an isolated temporary workspace containing AGENTS.md, .vibe configuration, agents, skills, and copied hooks.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-compliance-approval-mapping",
+      "text": "runWithVibe maps GitAgent compliance supervision (none -> --auto-approve, conditional/advisory -> --smart-approve, always -> default prompts) and honors CLI override flags.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-runner-cli-dispatch",
+      "text": "commands/run.ts supports -a vibe, locating the vibe binary and executing interactive sessions or headless prompts via -p.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-auto-detect",
+      "text": "detectAdapter in src/runners/git.ts auto-detects 'vibe' when preferred model begins with mistral/codestral or when a .vibe directory exists in the repo.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-import-from-vibe",
+      "text": "commands/import.ts supports --from vibe, reconstructing agent.yaml, skills/, and subagents from a source .vibe workspace.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    },
+    {
+      "id": "fact-documentation-and-tests",
+      "text": "docs/adapters/vibe.md documents configuration, usage, and lossy translations, accompanied by unit tests covering export, runner, detection, and import.",
+      "accepted": false,
+      "removed": false,
+      "recommendedAutomatedVerification": true,
+      "automatedVerification": true
+    }
+  ]
+}

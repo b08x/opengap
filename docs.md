@@ -449,6 +449,7 @@ opengap export [options]
 | `github` | JSON | GitHub Models API chat completions payload |
 | `antigravity` | Directory / Plugin | Antigravity CLI standalone artifacts or multi-agent plugin |
 | `codex` | Directory / Plugin | OpenAI Codex CLI standalone artifacts or multi-agent plugin |
+| `vibe` | Markdown + TOML + JSON | Mistral Vibe workspace bundle (`AGENTS.md`, `.vibe/config.toml`, `.vibe/mcp.json`, `.vibe/agents/*.toml`, `.vibe/skills/`) |
 
 ```bash
 # Print system prompt to terminal
@@ -492,6 +493,9 @@ opengap export -f codex -d ./my-agent --install workspace
 
 # Install Codex export globally (~/.codex/ + ~/.agents/ or ~/.codex/plugins/<name>/)
 opengap export -f codex -d ./my-agent --install global
+
+# Export a Mistral Vibe workspace bundle
+opengap export --format vibe -d ./examples/standard
 ```
 
 ---
@@ -506,7 +510,7 @@ opengap import --from <format> <path> [options]
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--from <format>` | *(required)* | Source format: `claude`, `cursor`, `crewai` |
+| `--from <format>` | *(required)* | Source format: `claude`, `cursor`, `crewai`, `vibe` |
 | `<path>` | *(required)* | Source file or directory |
 | `-d, --dir <dir>` | `.` | Target directory |
 
@@ -517,11 +521,13 @@ opengap import --from <format> <path> [options]
 | `claude` | `CLAUDE.md`, `.claude/skills/` | `agent.yaml`, `SOUL.md`, `RULES.md`, imported skills |
 | `cursor` | `.cursorrules` or `AGENTS.md` | `agent.yaml`, `SOUL.md`, `AGENTS.md` |
 | `crewai` | CrewAI YAML config | `agent.yaml`, `SOUL.md`, sub-agents in `agents/` |
+| `vibe` | `AGENTS.md`, `.vibe/config.toml`, `.vibe/mcp.json`, `.vibe/skills/`, `.vibe/agents/*.toml` | `agent.yaml`, `SOUL.md`, `RULES.md`, imported skills, sub-agents in `agents/` |
 
 ```bash
 opengap import --from claude ./my-claude-project
 opengap import --from cursor ./.cursorrules
 opengap import --from crewai ./crew.yaml --dir ./imported-agent
+opengap import --from vibe ./my-vibe-project --dir ./imported-agent
 ```
 
 ---
@@ -668,7 +674,7 @@ Either `--repo` or `--dir` is required.
 
 **Session continuation (claude adapter).** `--continue` resumes the most recent Claude Code conversation in the working directory — combine it with `--workspace` to pick which directory's session to continue. `--resume <sessionId>` reopens an exact session, and `--session-id <uuid>` pins a new session to a known ID so scripts can resume it deterministically later. `--continue` and `--resume` are mutually exclusive. These flags are rejected for non-claude adapters rather than silently ignored.
 
-`--workspace` lets an agent definition live separately from the repository it operates on. It is honored by adapters that can safely set the spawned process working directory directly, including `claude`, `openai`, `crewai`, `openclaw`, and `nanobot`. Adapters that generate an isolated runtime workspace, such as `opencode`, `gemini`, and `gitclaw`, continue to run from that prepared workspace to avoid overwriting files such as `AGENTS.md`, `GEMINI.md`, or `agent.yaml` in the target repository.
+`--workspace` lets an agent definition live separately from the repository it operates on. It is honored by adapters that can safely set the spawned process working directory directly, including `claude`, `openai`, `crewai`, `openclaw`, and `nanobot`. Adapters that generate an isolated runtime workspace, such as `opencode`, `gemini`, `gitclaw`, and `vibe`, continue to run from that prepared workspace to avoid overwriting files such as `AGENTS.md`, `GEMINI.md`, or `agent.yaml` in the target repository.
 
 **Available adapters:**
 
@@ -681,6 +687,7 @@ Either `--repo` or `--dir` is required.
 | `nanobot` | Interactive / one-shot | `ANTHROPIC_API_KEY`, Nanobot CLI |
 | `lyzr` | One-shot (`-p` required) | `LYZR_API_KEY` |
 | `github` | One-shot (`-p` required) | `GITHUB_TOKEN` with `models:read` scope |
+| `vibe` | Interactive / one-shot | Mistral Vibe CLI (`npm install -g @mistralai/vibe`) |
 | `git` | Auto-detect | Depends on detected adapter |
 | `prompt` | Print only | None |
 
@@ -1106,6 +1113,15 @@ opengap run -d ./my-agent -a github -p "Review this code"
 
 ### Git Runner (Auto-Detect)
 
+Adapter: `vibe`
+
+The vibe runner exports the agent into an isolated temporary workspace (`AGENTS.md`, `.vibe/config.toml`, `.vibe/mcp.json`, subagent TOML files, copied skills and hooks) and launches the Mistral Vibe CLI inside it. Approval flags are derived from `compliance.supervision.human_in_the_loop` in the manifest: `none` → `--auto-approve`, `conditional`/`advisory` → `--smart-approve`, `always` (or absent) → vibe defaults. With `-p` the session is single-shot (`vibe -p <prompt> --agent <name>`); without it an interactive session starts. See [docs/adapters/vibe.md](docs/adapters/vibe.md) for the full field mapping and security disclosures.
+
+```bash
+opengap run -d ./my-agent -a vibe
+opengap run -d ./my-agent -a vibe -p "Summarize this repository"
+```
+
 Adapter: `git`
 
 The git runner clones a repository and auto-detects the best adapter from the agent definition, then delegates to the appropriate runner.
@@ -1114,15 +1130,18 @@ The git runner clones a repository and auto-detects the best adapter from the ag
 
 | Priority | Signal | Detected Adapter |
 |----------|--------|-----------------|
-| 1 | `.gitagent_adapter` file | Value in file (e.g. `lyzr`, `github`) |
+| 1 | `.gitagent_adapter` file | Value in file (e.g. `lyzr`, `github`, `vibe`) |
 | 2 | Model name starts with `claude` | `claude` |
 | 3 | Model name starts with `gpt`, `o1`, `o3` | `openai` |
-| 4 | `CLAUDE.md` or `.claude/` exists | `claude` |
-| 5 | `.cursorrules` exists | `openai` |
-| 6 | `crew.yaml` or `crewai.yaml` exists | `crewai` |
-| 7 | `.lyzr_agent_id` exists | `lyzr` |
-| 8 | `.github_models` exists | `github` |
-| 9 | *(fallback)* | `claude` |
+| 4 | Model name starts with `mistral` or `codestral` | `vibe` |
+| 5 | `.vibe/` directory exists | `vibe` |
+| 6 | `CLAUDE.md` or `.claude/` exists | `claude` |
+| 7 | `.cursorrules` exists | `openai` |
+| 8 | `crew.yaml` or `crewai.yaml` exists | `crewai` |
+| 9 | `.lyzr_agent_id` exists | `lyzr` |
+| 10 | `.github_models` exists | `github` |
+| 11 | `opencode.json` exists | `opencode` |
+| 12 | *(fallback)* | `claude` |
 
 ```bash
 # Auto-detect and run

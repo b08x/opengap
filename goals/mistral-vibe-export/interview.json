@@ -1,0 +1,87 @@
+{
+  "stage": "interview",
+  "title": "OpenGap exports for Mistral Vibe",
+  "goalSlug": "mistral-vibe-export",
+  "questions": [
+    {
+      "id": "routing",
+      "prompt": "Which repository contents should select plugin export?",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Use standalone configs for a lead agent, prompts, and any child agents. Select a plugin when the repo has a skill, MCP server, or another component the exporter can translate into a native plugin contribution.",
+      "recommendedOptionIds": [
+        "assets"
+      ],
+      "options": [
+        {
+          "id": "assets",
+          "label": "Select by exportable plugin assets"
+        },
+        {
+          "id": "explicit",
+          "label": "Require an explicit plugin declaration"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "lead",
+      "prompt": "How should a plugin export expose the repository’s lead agent?",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Preserve direct launch with a companion ~/.vibe/agents/<name>.toml and prompt. Put bundled components and child agents in the plugin.",
+      "recommendedOptionIds": [
+        "companion"
+      ],
+      "options": [
+        {
+          "id": "companion",
+          "label": "Keep the lead directly launchable"
+        },
+        {
+          "id": "only",
+          "label": "Keep everything inside the plugin and expose the lead as a subagent"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "cli",
+      "prompt": "How should the existing export command change?",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Make export -f vibe write to the Vibe home by default. Keep -o FILE as a single-file bundle for existing scripts.",
+      "recommendedOptionIds": [
+        "default"
+      ],
+      "options": [
+        {
+          "id": "default",
+          "label": "Install by default and preserve -o FILE"
+        },
+        {
+          "id": "flag",
+          "label": "Keep stdout and -o FILE, add an explicit install flag"
+        }
+      ],
+      "required": true
+    },
+    {
+      "id": "conflict",
+      "prompt": "What should happen when a destination already has different content?",
+      "answerMode": "single-custom",
+      "recommendedAnswer": "Stop before writing, list the conflicting paths, and allow an explicit overwrite. Treat identical files as a successful repeat export.",
+      "recommendedOptionIds": [
+        "explicit"
+      ],
+      "options": [
+        {
+          "id": "explicit",
+          "label": "Require explicit overwrite"
+        },
+        {
+          "id": "refuse",
+          "label": "Always stop on conflicts"
+        }
+      ],
+      "required": true
+    }
+  ]
+}

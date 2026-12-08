@@ -26,3 +26,11 @@ export {
   type AntigravityExportResult,
   type AntigravityInstallScope,
 } from './antigravity.js';
+export {
+  exportToVibe,
+  exportToVibeString,
+  writeVibeBundle,
+  classifyVibeExportComponents,
+  planVibeInstall,
+  installVibeExport,
+} from './vibe.js';

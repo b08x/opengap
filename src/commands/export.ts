@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { resolve } from 'node:path';
-import { error, heading, info, success } from '../utils/format.js';
+import { error, heading, info, success, warn } from '../utils/format.js';
 import {
   exportToSystemPrompt,
   exportToClaudeCodeString,
@@ -18,6 +18,8 @@ import {
   exportToGitclawString,
   exportToAntigravity,
   type AntigravityInstallScope,
+  exportToVibeString,
+  installVibeExport,
 } from '../adapters/index.js';
 import { exportToLyzrString } from '../adapters/lyzr.js';
 import { exportToGitHubString } from '../adapters/github.js';
@@ -27,6 +29,7 @@ interface ExportOptions {
   dir: string;
   output: string | undefined;
   install: string | undefined;
+  force: boolean;
 }
 
 function parseInstallScope(install: string | undefined): (CodexInstallScope & AntigravityInstallScope) | undefined {
@@ -41,10 +44,11 @@ function parseInstallScope(install: string | undefined): (CodexInstallScope & An
 
 export const exportCommand = new Command('export')
   .description('Export agent to other formats')
-  .requiredOption('-f, --format <format>', 'Export format (system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity)')
+  .requiredOption('-f, --format <format>', 'Export format (system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity, vibe)')
   .option('-d, --dir <dir>', 'Agent directory', '.')
   .option('-o, --output <output>', 'Output file or directory path')
   .option('--install <scope>', 'Install target for codex/antigravity format (workspace, global)')
+  .option('--force', 'Overwrite differing files when installing to Vibe home', false)
   .action(async (options: ExportOptions) => {
     const dir = resolve(options.dir);
 
@@ -52,6 +56,22 @@ export const exportCommand = new Command('export')
     info(`Format: ${options.format}`);
 
     try {
+      if (options.format === 'vibe' && !options.output) {
+        const summary = installVibeExport(dir, { force: options.force });
+        success(`Exported vibe (${summary.mode}) to ${summary.vibeHome}`);
+        if (summary.pluginName) {
+          info(`Plugin: ${summary.pluginName} (namespace: ${summary.toolNamespace})`);
+        }
+        info(`Launch lead with: vibe --agent ${summary.leadName}`);
+        info(
+          `Files: ${summary.written.length} written, ${summary.overwritten.length} overwritten, ${summary.skippedIdentical.length} unchanged`,
+        );
+        for (const skipped of summary.skippedAssets) {
+          warn(`Skipped ${skipped.source}: ${skipped.reason}`);
+        }
+        return;
+      }
+
       let result: string;
 
       switch (options.format) {
@@ -121,9 +141,12 @@ export const exportCommand = new Command('export')
           }
           return;
         }
+        case 'vibe':
+          result = exportToVibeString(dir);
+          break;
         default:
           error(`Unknown format: ${options.format}`);
-          info('Supported formats: system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity');
+          info('Supported formats: system-prompt, claude-code, openai, crewai, openclaw, nanobot, lyzr, github, copilot, opencode, cursor, gemini, codex, kiro, gitclaw, antigravity, vibe');
           process.exit(1);
       }
 
