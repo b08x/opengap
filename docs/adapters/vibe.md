@@ -27,11 +27,48 @@ See the [Mistral Vibe docs](https://github.com/mistralai/vibe) for other install
 ## Export
 
 ```bash
-gitagent export -f vibe -d ./my-agent              # prints the bundle
-gitagent export -f vibe -d ./my-agent -o vibe.md    # writes it to a file
+opengap export -f vibe -d ./my-agent              # installs native layout into $VIBE_HOME (~/.vibe)
+opengap export -f vibe -d ./my-agent --force      # overwrites differing files in $VIBE_HOME
+opengap export -f vibe -d ./my-agent -o vibe.md   # writes legacy workspace bundle without touching $VIBE_HOME
 ```
 
-The bundle output uses machine-findable section headers (`# === AGENTS.md ===`, `# === .vibe/config.toml ===`, `# === .vibe/mcp.json ===`, `# === .vibe/agents/<name>.toml ===`, `# === .vibe/skills ===`) so the single string can be split back into files.
+### Native Vibe home layouts
+
+Without `-o`, `opengap export -f vibe` inspects the repository and installs into `$VIBE_HOME` (or `~/.vibe` when `VIBE_HOME` is unset):
+
+1. **Standalone layout** — used when the repository contains only a lead agent, instructions (`SOUL.md`, `RULES.md`, `DUTIES.md`, `always_load` knowledge, tool docs), and optional child agents (`agents.<name>`):
+   - `agents/<lead>.toml` (`display_name`, `description`, `system_prompt_id = "<lead>"`, `active_model`)
+   - `prompts/<lead>.md` (assembled lead instructions)
+   - `agents/<child>.toml` (`agent_type = "subagent"`, `display_name`, `description`, `system_prompt_id = "<child>"`, `active_model`)
+   - `prompts/<child>.md` (child instructions + delegation triggers as descriptive text)
+   - Launch the lead directly with `vibe --agent <lead>`.
+   - **Model assignment:** Native Vibe models (`mistral-medium-3.5`, `mistral-vibe-cli-latest`, `mistral-large-4-0`, `mistral-vibe-*`, `devstral*`) are preserved; absent or non-Vibe `model.preferred` values (e.g. `claude-*`, `gpt-*`, `mistral-large-latest`) map to `mistral-medium-3.5` (Vibe's built-in alias for `mistral-vibe-cli-latest`) for both lead and child agents.
+
+2. **Plugin layout** — triggered when the repository has at least one exportable plugin contribution (parsed `skills/<name>/SKILL.md` or translatable `mcp_servers`):
+   - `plugins/<plugin-name>/plugin.json` (Agent Plugins 1.0 manifest with `extensions["ai.mistral.vibe"]`)
+   - `plugins/<plugin-name>/skills/<name>/...` (complete skill directories)
+   - `plugins/<plugin-name>/mcp.json` (`$schema` + `mcpServers` with `stdio` and `streamable-http` transports)
+   - `plugins/<plugin-name>/ai.mistral.vibe/hooks.toml` + `plugins/<plugin-name>/hooks/` (translates `pre_tool_use` → `pre_tool`, `post_tool_use` → `post_tool`, `post_response` → `post_agent`; unsupported events such as `on_session_start`, `pre_response`, `on_error`, `on_session_end` are reported as skipped)
+   - `plugins/<plugin-name>/skills/tool-<name>/` (script-backed `tools/*.yaml` with `implementation.type: script` are wrapped as Vibe skills with their script; declarative-only `tools/*.yaml` remain in `prompts/<lead>.md`)
+   - `plugins/<plugin-name>/ai.mistral.vibe/knowledge/<slug>/KNOWLEDGE.md` (non-`always_load` Markdown knowledge files translated with Vibe frontmatter for on-demand discovery; `always_load: true` entries remain in `prompts/<lead>.md`)
+   - `plugins/<plugin-name>/ai.mistral.vibe/agents/<child>.toml` (Vibe 3.0.4 plugin subagent schema: `schema_version = 1`, `agent_type = "subagent"`, `display_name`, `description`, `instructions`)
+   - Companion lead at `agents/<lead>.toml` and `prompts/<lead>.md` (referencing bundled children as `<toolNamespace>:<child>`), keeping `vibe --agent <lead>` directly launchable.
+
+### Component classification & skipped assets
+
+- **Triggers plugin export:** valid parsed skills (`skills/<name>/SKILL.md`), translatable MCP servers (`stdio` with non-reserved env and available commands, or `streamable-http`), and non-`always_load` Markdown knowledge files (`<= 256 KB`).
+- **Does not trigger plugin export:** child agents alone, `always_load: true` knowledge (folded into lead prompt), empty `skills/` or `hooks/` directories, unparsable `SKILL.md` files, SSE MCP servers, OpenGAP `hooks/hooks.yaml`, `tools/*.yaml`, and non-Markdown or oversized knowledge files. Non-plugin/skipped assets are reported by path or manifest key without printing secret values.
+
+### Conflict detection & overwrite
+
+Before writing anything to `$VIBE_HOME`, the exporter preflights every planned destination (including nested skill files):
+- Identical files are skipped (`unchanged`), making repeated exports idempotent.
+- If any destination has differing content or a file/directory collision, the exporter lists all conflicts and aborts with zero writes.
+- Pass `--force` to replace differing files; unrelated files in `$VIBE_HOME` are always preserved.
+
+### Single-file bundle compatibility (`-o FILE`)
+
+Passing `-o <file>` preserves the legacy workspace bundle format (`AGENTS.md`, `.vibe/config.toml`, `.vibe/mcp.json`, `.vibe/agents/<name>.toml`, `.vibe/skills/`) using machine-findable section headers (`# === <path> ===`) and leaves `$VIBE_HOME` untouched.
 
 ### Export field mapping
 

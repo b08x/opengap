@@ -26,7 +26,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 
-import { exportToVibe, exportToVibeString, writeVibeBundle } from './vibe.js';
+import {
+  exportToVibe,
+  exportToVibeString,
+  writeVibeBundle,
+  classifyVibeExportComponents,
+  planVibeInstall,
+  installVibeExport,
+} from './vibe.js';
 import { parseToml, serializeToml, unescapeTomlString } from '../utils/toml.js';
 import {
   resolveApprovalFlags,
@@ -51,10 +58,10 @@ import { loadAgentManifest, type AgentManifest } from '../utils/loader.js';
 
 const CLI = join(process.cwd(), 'dist', 'index.js');
 
-function runCli(args: string[]): SpawnSyncReturns<string> {
+function runCli(args: string[], extraEnv: Record<string, string> = {}): SpawnSyncReturns<string> {
   const result = spawnSync(process.execPath, [CLI, ...args], {
     encoding: 'utf-8',
-    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', ...extraEnv },
   });
   return { ...result, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
@@ -277,22 +284,32 @@ describe('vibe export: exportToVibe / exportToVibeString (EX-01..EX-08; TST-01)'
     rmFixture(dir);
   });
 
-  test('EX-08: export CLI dispatches to the vibe format, lists it in help, and -o writes the identical bundle', () => {
+  test('EX-08: export CLI installs native vibe export into isolated VIBE_HOME, and -o writes the bundle without touching VIBE_HOME', () => {
     const dir = makeAgentDir({ name: 'cli-agent', soul: '# Soul\n\nCLI test.' });
     const help = runCli(['export', '--help']);
     assert.equal(help.status, 0);
     assert.match(help.stdout, /vibe/); // -f/--format help text lists vibe
+    assert.match(help.stdout, /--force/);
 
-    const run = runCli(['export', '-f', 'vibe', '-d', dir]);
+    const isolatedHome = mkTmp('home');
+    const vibeHome = join(isolatedHome, '.vibe');
+    const run = runCli(['export', '-f', 'vibe', '-d', dir], { HOME: isolatedHome, VIBE_HOME: vibeHome });
     assert.equal(run.status, 0, `export -f vibe failed: ${run.stderr}`);
-    const bundleStart = run.stdout.indexOf('# === AGENTS.md ===');
-    assert.notEqual(bundleStart, -1, 'format switch must dispatch to exportToVibeString and print the bundle');
-    const stdoutBundle = run.stdout.slice(bundleStart).trimEnd();
+    assert.match(run.stdout, /vibe \(standalone\)/);
+    assert.match(run.stdout, new RegExp(vibeHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.ok(existsSync(join(vibeHome, 'agents', 'cli-agent.toml')));
+    assert.ok(existsSync(join(vibeHome, 'prompts', 'cli-agent.md')));
 
+    const untouchedHome = mkTmp('untouched-home');
+    const untouchedVibeHome = join(untouchedHome, '.vibe');
     const outFile = join(mkTmp('out'), 'bundle.txt');
-    const runFile = runCli(['export', '-f', 'vibe', '-d', dir, '-o', outFile]);
+    const runFile = runCli(['export', '-f', 'vibe', '-d', dir, '-o', outFile], {
+      HOME: untouchedHome,
+      VIBE_HOME: untouchedVibeHome,
+    });
     assert.equal(runFile.status, 0);
-    assert.equal(readFileSync(outFile, 'utf-8').trimEnd(), stdoutBundle); // identical bundle
+    assert.equal(readFileSync(outFile, 'utf-8').trimEnd(), exportToVibeString(dir).trimEnd());
+    assert.ok(!existsSync(untouchedVibeHome), '-o FILE must leave VIBE_HOME untouched');
     rmFixture(dir);
   });
 
@@ -905,5 +922,372 @@ describe('TOML parse-side escapes (config.toml / agents/*.toml value decoding; I
     assert.equal(serializeToml({ x: '\u007f' }), 'x = "\\u007f"\n');
     assert.equal(serializeToml({ model: { provider: 'mistral', model: 'mistral-large-latest' } }),
       '\n[model]\nprovider = "mistral"\nmodel = "mistral-large-latest"\n');
+  });
+});
+
+describe('vibe native export: classification, standalone & plugin layouts (Facts 1-6)', () => {
+  test('lead-only repo exports standalone agents/<name>.toml and prompts/<name>.md without plugin.json', () => {
+    const dir = makeAgentDir({
+      name: 'lead-only',
+      description: 'Standalone lead agent',
+      model: 'mistral-large-latest',
+      soul: '# Lead\n\nFollow instructions.',
+    });
+    const vibeHome = mkTmp('vibe-lead');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'standalone');
+    assert.ok(existsSync(join(vibeHome, 'agents', 'lead-only.toml')));
+    assert.ok(existsSync(join(vibeHome, 'prompts', 'lead-only.md')));
+    assert.ok(!existsSync(join(vibeHome, 'plugins')));
+
+    const toml = parseToml(readFileSync(join(vibeHome, 'agents', 'lead-only.toml'), 'utf-8'));
+    assert.equal(toml.system_prompt_id, 'lead-only');
+    assert.equal(toml.active_model, 'mistral-medium-3.5');
+    assert.match(readFileSync(join(vibeHome, 'prompts', 'lead-only.md'), 'utf-8'), /Follow instructions/);
+    rmFixture(dir);
+  });
+
+  test('model mapping preserves native Vibe models and maps non-Vibe or absent models to mistral-medium-3.5', () => {
+    const claudeDir = makeAgentDir({
+      name: 'claude-mapped',
+      model: 'claude-opus-4-6',
+      soul: '# Claude Mapped',
+      agentsBlock: FULL_AGENTS_BLOCK,
+    });
+    const vibeHome1 = mkTmp('vibe-model-1');
+    installVibeExport(claudeDir, { vibeHome: vibeHome1 });
+    const lead1 = parseToml(readFileSync(join(vibeHome1, 'agents', 'claude-mapped.toml'), 'utf-8'));
+    const child1 = parseToml(readFileSync(join(vibeHome1, 'agents', 'researcher.toml'), 'utf-8'));
+    assert.equal(lead1.active_model, 'mistral-medium-3.5');
+    assert.equal(child1.active_model, 'mistral-medium-3.5');
+
+    const nativeDir = makeAgentDir({
+      name: 'vibe-native',
+      model: 'mistral-large-4-0',
+      soul: '# Native Vibe',
+    });
+    const vibeHome2 = mkTmp('vibe-model-2');
+    installVibeExport(nativeDir, { vibeHome: vibeHome2 });
+    const lead2 = parseToml(readFileSync(join(vibeHome2, 'agents', 'vibe-native.toml'), 'utf-8'));
+    assert.equal(lead2.active_model, 'mistral-large-4-0');
+
+    rmFixture(claudeDir);
+    rmFixture(nativeDir);
+  });
+
+  test('child-only repo (lead + child agents) exports standalone configs with agent_type="subagent" and no plugin', () => {
+    const dir = makeAgentDir({
+      name: 'lead-with-child',
+      description: 'Coordinator',
+      soul: '# Coordinator',
+      agentsBlock: FULL_AGENTS_BLOCK,
+    });
+    const vibeHome = mkTmp('vibe-child');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'standalone');
+    assert.ok(!existsSync(join(vibeHome, 'plugins')));
+
+    const childToml = parseToml(readFileSync(join(vibeHome, 'agents', 'researcher.toml'), 'utf-8'));
+    assert.equal(childToml.agent_type, 'subagent');
+    assert.equal(childToml.system_prompt_id, 'researcher');
+    assert.equal(childToml.tools, undefined, 'delegation triggers stay in prompt text, not tools');
+
+    const childPrompt = readFileSync(join(vibeHome, 'prompts', 'researcher.md'), 'utf-8');
+    assert.match(childPrompt, /You do web research/);
+    assert.match(childPrompt, /web-search/);
+    rmFixture(dir);
+  });
+
+  test('empty skills/hooks/tools/knowledge directories do not trigger plugin export', () => {
+    const dir = makeAgentDir({ name: 'empty-dirs', soul: '# Empty dirs' });
+    mkdirSync(join(dir, 'skills'), { recursive: true });
+    mkdirSync(join(dir, 'hooks'), { recursive: true });
+    mkdirSync(join(dir, 'tools'), { recursive: true });
+    mkdirSync(join(dir, 'knowledge'), { recursive: true });
+
+    const classified = classifyVibeExportComponents(dir);
+    assert.equal(classified.mode, 'standalone');
+    assert.equal(classified.skippedAssets.length, 0);
+    rmFixture(dir);
+  });
+
+  test('unsupported-only assets do not trigger plugin export and are reported by path or manifest key', () => {
+    const dir = makeAgentDir({
+      name: 'unsupported-only',
+      soul: '# Unsupported',
+      hooks: true,
+      mcpBlock: [
+        'mcp_servers:',
+        '  legacy-sse:',
+        '    type: sse',
+        '    url: https://example.com/sse',
+        '  local-script:',
+        '    command: ./scripts/server.js',
+      ].join('\n') + '\n',
+    });
+    // Unparsable skill
+    mkdirSync(join(dir, 'skills', 'broken-skill'), { recursive: true });
+    writeFileSync(join(dir, 'skills', 'broken-skill', 'SKILL.md'), '# No frontmatter\n', 'utf-8');
+    // Custom tool YAML & non-markdown knowledge file
+    mkdirSync(join(dir, 'tools'), { recursive: true });
+    writeFileSync(join(dir, 'tools', 'lookup.yaml'), 'name: lookup\ndescription: Lookup\n', 'utf-8');
+    mkdirSync(join(dir, 'knowledge'), { recursive: true });
+    writeFileSync(join(dir, 'knowledge', 'notes.bin'), 'binary', 'utf-8');
+
+    const classified = classifyVibeExportComponents(dir);
+    assert.equal(classified.mode, 'standalone');
+    const sources = classified.skippedAssets.map((s) => s.source);
+    assert.ok(sources.includes('skills/broken-skill/SKILL.md'));
+    assert.ok(sources.includes('manifest:mcp_servers.legacy-sse'));
+    assert.ok(sources.includes('manifest:mcp_servers.local-script'));
+    assert.ok(sources.includes('hooks/hook.sh'));
+    assert.ok(!sources.includes('tools/lookup.yaml'), 'declarative-only tools stay in lead prompt without noisy skip warning');
+    assert.ok(sources.includes('knowledge/notes.bin'));
+    rmFixture(dir);
+  });
+
+  test('skill-only repo exports plugin.json, full skill tree, and launchable companion lead', () => {
+    const dir = makeAgentDir({
+      name: 'skill-agent',
+      description: 'Has skills',
+      soul: '# Skill Agent',
+      skills: [
+        { name: 'audit-log', description: 'Check audit logs', instructions: '## Audit\n\nCheck logs.' },
+      ],
+    });
+    mkdirSync(join(dir, 'skills', 'audit-log', 'references'), { recursive: true });
+    writeFileSync(join(dir, 'skills', 'audit-log', 'references', 'guide.md'), '# Guide\n', 'utf-8');
+
+    const vibeHome = mkTmp('vibe-skill-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+    assert.equal(summary.pluginName, 'skill-agent');
+
+    const pluginRoot = join(vibeHome, 'plugins', 'skill-agent');
+    const manifest = JSON.parse(readFileSync(join(pluginRoot, 'plugin.json'), 'utf-8'));
+    assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+    assert.equal(manifest.name, 'skill-agent');
+    assert.equal(manifest.extensions['ai.mistral.vibe'].schemaVersion, 1);
+    assert.ok(existsSync(join(pluginRoot, 'skills', 'audit-log', 'SKILL.md')));
+    assert.ok(existsSync(join(pluginRoot, 'skills', 'audit-log', 'references', 'guide.md')));
+    assert.ok(!existsSync(join(pluginRoot, 'mcp.json')));
+
+    // Companion lead remains launchable
+    assert.ok(existsSync(join(vibeHome, 'agents', 'skill-agent.toml')));
+    assert.ok(existsSync(join(vibeHome, 'prompts', 'skill-agent.md')));
+    rmFixture(dir);
+  });
+
+  test('mcp-only repo exports plugin.json, mcp.json with stdio & streamable-http, and companion lead', () => {
+    const dir = makeAgentDir({
+      name: 'mcp-agent',
+      description: 'Has MCP',
+      soul: '# MCP Agent',
+      mcpBlock: FULL_MCP_BLOCK,
+    });
+    const vibeHome = mkTmp('vibe-mcp-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+
+    const mcpPath = join(vibeHome, 'plugins', 'mcp-agent', 'mcp.json');
+    assert.ok(existsSync(mcpPath));
+    const mcp = JSON.parse(readFileSync(mcpPath, 'utf-8'));
+    assert.equal(mcp.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
+    assert.equal(mcp.mcpServers['secure-db'].type, 'stdio');
+    assert.equal(mcp.mcpServers['secure-db'].command, 'npx');
+    assert.equal(mcp.mcpServers.stats.type, 'streamable-http');
+    assert.equal(mcp.mcpServers.stats.url, 'https://mcp.example.com/sse');
+    assert.ok(existsSync(join(vibeHome, 'agents', 'mcp-agent.toml')));
+    rmFixture(dir);
+  });
+
+  test('mixed repo (skills + MCP + child agents) bundles children under ai.mistral.vibe/agents/ and namespaces lead references', () => {
+    const dir = makeFullAgentDir();
+    const vibeHome = mkTmp('vibe-mixed-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+    assert.equal(summary.toolNamespace, 'testAgent');
+
+    const pluginRoot = join(vibeHome, 'plugins', 'test-agent');
+    const childPath = join(pluginRoot, 'ai.mistral.vibe', 'agents', 'researcher.toml');
+    assert.ok(existsSync(childPath));
+    const childDoc = parseToml(readFileSync(childPath, 'utf-8'));
+    assert.equal(childDoc.schema_version, 1);
+    assert.equal(childDoc.agent_type, 'subagent');
+    assert.equal(childDoc.active_model, 'mistral-medium-3.5');
+    assert.match(String(childDoc.instructions), /You do web research/);
+    assert.match(String(childDoc.instructions), /web-search/);
+    assert.equal(childDoc.tools, undefined);
+
+    // Lead prompt references namespaced child identifier
+    const leadPrompt = readFileSync(join(vibeHome, 'prompts', 'test-agent.md'), 'utf-8');
+    assert.match(leadPrompt, /testAgent:researcher/);
+    // Child is NOT emitted as a standalone agent in plugin mode
+    assert.ok(!existsSync(join(vibeHome, 'agents', 'researcher.toml')));
+    rmFixture(dir);
+  });
+
+  test('non-always_load knowledge translates to ai.mistral.vibe/knowledge/<slug>/KNOWLEDGE.md without bloating lead prompt', () => {
+    const dir = makeAgentDir({
+      name: 'eval-agent',
+      description: 'Evaluation agent',
+      soul: '# Eval Agent\n\nEvaluate outputs.',
+    });
+    mkdirSync(join(dir, 'knowledge'), { recursive: true });
+    writeFileSync(
+      join(dir, 'knowledge', 'index.yaml'),
+      [
+        'documents:',
+        '  - path: core-policy.md',
+        '    always_load: true',
+        '  - path: bias-mitigation.md',
+        '    always_load: false',
+        '    tags: [bias, fairness]',
+      ].join('\n') + '\n',
+      'utf-8',
+    );
+    writeFileSync(join(dir, 'knowledge', 'core-policy.md'), '# Core Policy\n\nAlways enforced.\n', 'utf-8');
+    writeFileSync(
+      join(dir, 'knowledge', 'bias-mitigation.md'),
+      '# Bias Mitigation\n\nPosition-swapping mitigates ordering bias in pairwise judging.\n',
+      'utf-8',
+    );
+    writeFileSync(
+      join(dir, 'knowledge', 'rubric-patterns.md'),
+      '# Rubric Patterns\n\nUse weighted dimensions with explicit anchor levels.\n',
+      'utf-8',
+    );
+
+    const vibeHome = mkTmp('vibe-knowledge-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+    assert.equal(summary.skippedAssets.length, 0);
+
+    const pluginRoot = join(vibeHome, 'plugins', 'eval-agent');
+    const biasMd = readFileSync(
+      join(pluginRoot, 'ai.mistral.vibe', 'knowledge', 'bias-mitigation', 'KNOWLEDGE.md'),
+      'utf-8',
+    );
+    const rubricMd = readFileSync(
+      join(pluginRoot, 'ai.mistral.vibe', 'knowledge', 'rubric-patterns', 'KNOWLEDGE.md'),
+      'utf-8',
+    );
+    assert.match(biasMd, /^---\n[\s\S]*name: bias-mitigation[\s\S]*description: /);
+    assert.match(biasMd, /Position-swapping mitigates ordering bias/);
+    assert.match(rubricMd, /^---\n[\s\S]*name: rubric-patterns[\s\S]*description: /);
+    assert.ok(!existsSync(join(pluginRoot, 'ai.mistral.vibe', 'knowledge', 'core-policy')));
+
+    const leadPrompt = readFileSync(join(vibeHome, 'prompts', 'eval-agent.md'), 'utf-8');
+    assert.match(leadPrompt, /Always enforced/);
+    assert.doesNotMatch(leadPrompt, /Position-swapping mitigates ordering bias/);
+    assert.doesNotMatch(leadPrompt, /weighted dimensions/);
+    rmFixture(dir);
+  });
+
+  test('hooks.yaml translates pre_tool_use/post_tool_use/post_response to ai.mistral.vibe/hooks.toml and skips unsupported events', () => {
+    const dir = makeAgentDir({
+      name: 'hook-agent',
+      description: 'Agent with hooks',
+      soul: '# Hook Agent',
+    });
+    mkdirSync(join(dir, 'hooks', 'scripts'), { recursive: true });
+    writeFileSync(join(dir, 'hooks', 'scripts', 'guard.sh'), '#!/bin/sh\nexit 0\n', 'utf-8');
+    writeFileSync(join(dir, 'hooks', 'scripts', 'audit.sh'), '#!/bin/sh\nexit 0\n', 'utf-8');
+    writeFileSync(join(dir, 'hooks', 'scripts', 'on-start.sh'), '#!/bin/sh\nexit 0\n', 'utf-8');
+    writeFileSync(
+      join(dir, 'hooks', 'hooks.yaml'),
+      [
+        'hooks:',
+        '  on_session_start:',
+        '    - script: scripts/on-start.sh',
+        '  pre_tool_use:',
+        '    - script: scripts/guard.sh',
+        '      fail_open: false',
+        '      timeout: 5',
+        '  post_response:',
+        '    - script: scripts/audit.sh',
+        '      fail_open: false',
+      ].join('\n') + '\n',
+      'utf-8',
+    );
+
+    const vibeHome = mkTmp('vibe-hooks-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+
+    const pluginRoot = join(vibeHome, 'plugins', 'hook-agent');
+    const hooksToml = readFileSync(join(pluginRoot, 'ai.mistral.vibe', 'hooks.toml'), 'utf-8');
+    assert.match(hooksToml, /type = "pre_tool"/);
+    assert.match(hooksToml, /strict = true/);
+    assert.match(hooksToml, /type = "post_agent"/);
+    assert.match(hooksToml, /command = "sh hooks\/scripts\/guard\.sh"/);
+    assert.ok(existsSync(join(pluginRoot, 'hooks', 'scripts', 'guard.sh')));
+    assert.ok(existsSync(join(pluginRoot, 'hooks', 'scripts', 'audit.sh')));
+    assert.ok(!existsSync(join(pluginRoot, 'hooks', 'scripts', 'on-start.sh')));
+
+    const skippedSources = summary.skippedAssets.map((s) => s.source);
+    assert.ok(skippedSources.includes('hooks/hooks.yaml:on_session_start'));
+    assert.ok(skippedSources.includes('hooks/scripts/on-start.sh'));
+    rmFixture(dir);
+  });
+
+  test('script-backed tools/*.yaml wrap as Vibe skills while declarative tools stay in lead prompt', () => {
+    const dir = makeAgentDir({
+      name: 'tool-agent',
+      description: 'Agent with tools',
+      soul: '# Tool Agent',
+    });
+    mkdirSync(join(dir, 'tools'), { recursive: true });
+    writeFileSync(join(dir, 'tools', 'query.py'), 'print("ok")\n', 'utf-8');
+    writeFileSync(
+      join(dir, 'tools', 'search-db.yaml'),
+      [
+        'name: search-db',
+        'description: Search database records',
+        'input_schema:',
+        '  type: object',
+        '  properties:',
+        '    q:',
+        '      type: string',
+        'implementation:',
+        '  type: script',
+        '  path: query.py',
+        '  runtime: python3',
+      ].join('\n') + '\n',
+      'utf-8',
+    );
+    writeFileSync(
+      join(dir, 'tools', 'ansible.yaml'),
+      'name: ansible\ndescription: Run ansible playbooks\n',
+      'utf-8',
+    );
+
+    const vibeHome = mkTmp('vibe-tools-plugin');
+    const summary = installVibeExport(dir, { vibeHome });
+    assert.equal(summary.mode, 'plugin');
+    assert.equal(summary.skippedAssets.length, 0);
+
+    const skillDir = join(vibeHome, 'plugins', 'tool-agent', 'skills', 'tool-search-db');
+    assert.ok(existsSync(join(skillDir, 'SKILL.md')));
+    assert.ok(existsSync(join(skillDir, 'scripts', 'query.py')));
+    const skillMd = readFileSync(join(skillDir, 'SKILL.md'), 'utf-8');
+    assert.match(skillMd, /name: tool-search-db/);
+    assert.match(skillMd, /python3 scripts\/query\.py/);
+    rmFixture(dir);
+  });
+
+  test('CLI integration: opengap export -f vibe installs plugin in isolated HOME/VIBE_HOME without leaking secrets', () => {
+    const dir = makeFullAgentDir();
+    const home = mkTmp('cli-home');
+    const vibeHome = join(home, '.vibe');
+    const res = runCli(['export', '-f', 'vibe', '-d', dir], { HOME: home, VIBE_HOME: vibeHome });
+    assert.equal(res.status, 0, `CLI failed: ${res.stderr}`);
+    assert.match(res.stdout, /vibe \(plugin\)/);
+    assert.match(res.stdout, /vibe --agent test-agent/);
+    assert.doesNotMatch(res.stdout, /super-secret-token/);
+    assert.doesNotMatch(res.stdout, /hunter2/);
+    assert.ok(existsSync(join(vibeHome, 'plugins', 'test-agent', 'plugin.json')));
+    assert.ok(existsSync(join(vibeHome, 'agents', 'test-agent.toml')));
+    rmFixture(dir);
   });
 });

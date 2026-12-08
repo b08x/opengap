@@ -19,6 +19,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -28,10 +29,12 @@ import { spawnSync } from 'node:child_process';
 import {
   exportToVibe,
   exportToVibeString,
+  installVibeExport,
   resolveWithin,
   writeVibeBundle,
   type VibeExport,
 } from './vibe.js';
+import { VibeInstallConflictError } from './vibe-install.js';
 import { escapeTomlString, parseToml, serializeToml } from '../utils/toml.js';
 import { findVibeBinaryEnv, vibeBinaryFallbacks } from '../runners/vibe.js';
 import { importFromVibe } from '../commands/import.js';
@@ -614,5 +617,193 @@ describe('vibe hardening: importFromVibe fail-safe boundaries (mutation kills)',
     assert.match(readFileSync(join(t2, 'agents', 't', 'agent.yaml'), 'utf-8'), /tools:/);
     rmFixture(oneTool);
     rmFixture(t2);
+  });
+});
+
+describe('vibe hardening: native home install conflicts, symlinks, and rollback (Fact 7)', () => {
+  function makeSkillAgent(name: string, skillBody: string): string {
+    const dir = mkTmp('native-src');
+    writeFileSync(
+      join(dir, 'agent.yaml'),
+      `spec_version: '0.1.0'\nname: ${name}\nversion: '1.0.0'\ndescription: 'Native test agent'\n`,
+      'utf-8',
+    );
+    writeFileSync(join(dir, 'SOUL.md'), `# ${name}\n\nInitial soul.\n`, 'utf-8');
+    mkdirSync(join(dir, 'skills', 'check', 'refs'), { recursive: true });
+    writeFileSync(
+      join(dir, 'skills', 'check', 'SKILL.md'),
+      `---\nname: check\ndescription: 'Check skill'\n---\n\n${skillBody}\n`,
+      'utf-8',
+    );
+    writeFileSync(join(dir, 'skills', 'check', 'refs', 'note.md'), 'Original note\n', 'utf-8');
+    return dir;
+  }
+
+  test('idempotence: repeating identical export succeeds, skips unchanged files, and preserves unrelated files', () => {
+    const src = makeSkillAgent('idem-agent', 'Run check');
+    const vibeHome = mkTmp('vibe-idem');
+    mkdirSync(join(vibeHome, 'agents'), { recursive: true });
+    writeFileSync(join(vibeHome, 'agents', 'unrelated.toml'), 'display_name = "Keep"\n', 'utf-8');
+
+    const first = installVibeExport(src, { vibeHome });
+    assert.ok(first.written.length > 0);
+    assert.equal(first.overwritten.length, 0);
+
+    const second = installVibeExport(src, { vibeHome });
+    assert.equal(second.written.length, 0);
+    assert.equal(second.overwritten.length, 0);
+    assert.equal(second.skippedIdentical.length, first.written.length);
+    assert.equal(readFileSync(join(vibeHome, 'agents', 'unrelated.toml'), 'utf-8'), 'display_name = "Keep"\n');
+    rmFixture(src);
+  });
+
+  test('late conflict aborts with zero writes when a nested skill file differs', () => {
+    const src = makeSkillAgent('conflict-agent', 'Run check');
+    const vibeHome = mkTmp('vibe-conflict');
+    const nestedRel = join('plugins', 'conflict-agent', 'skills', 'check', 'refs', 'note.md');
+    mkdirSync(join(vibeHome, 'plugins', 'conflict-agent', 'skills', 'check', 'refs'), { recursive: true });
+    writeFileSync(join(vibeHome, nestedRel), 'Locally modified note\n', 'utf-8');
+
+    assert.throws(
+      () => installVibeExport(src, { vibeHome }),
+      (err: unknown) => {
+        assert.ok(err instanceof VibeInstallConflictError);
+        assert.equal(err.conflicts.length, 1);
+        assert.equal(err.conflicts[0].relPath, nestedRel);
+        assert.equal(err.conflicts[0].reason, 'content-differs');
+        return true;
+      },
+    );
+    // Zero writes: companion lead & plugin.json must NOT have been created
+    assert.ok(!existsSync(join(vibeHome, 'agents', 'conflict-agent.toml')));
+    assert.ok(!existsSync(join(vibeHome, 'plugins', 'conflict-agent', 'plugin.json')));
+    assert.equal(readFileSync(join(vibeHome, nestedRel), 'utf-8'), 'Locally modified note\n');
+    rmFixture(src);
+  });
+
+  test('file/directory collision is detected during preflight with zero writes', () => {
+    const src = makeSkillAgent('collision-agent', 'Run check');
+    const vibeHome = mkTmp('vibe-collision');
+    // Create a file where the directory "agents" needs to be
+    writeFileSync(join(vibeHome, 'agents'), 'not a directory', 'utf-8');
+
+    assert.throws(
+      () => installVibeExport(src, { vibeHome }),
+      (err: unknown) => {
+        assert.ok(err instanceof VibeInstallConflictError);
+        assert.ok(err.conflicts.some((c) => c.reason === 'file-dir-collision'));
+        return true;
+      },
+    );
+    assert.ok(!existsSync(join(vibeHome, 'plugins')));
+    rmFixture(src);
+  });
+
+  test('explicit --force overwrites differing files while preserving unrelated files', () => {
+    const src = makeSkillAgent('force-agent', 'V1 body');
+    const vibeHome = mkTmp('vibe-force');
+    mkdirSync(join(vibeHome, 'prompts'), { recursive: true });
+    writeFileSync(join(vibeHome, 'prompts', 'other.md'), 'Keep me\n', 'utf-8');
+
+    installVibeExport(src, { vibeHome });
+    writeFileSync(join(src, 'SOUL.md'), '# force-agent\n\nUpdated soul.\n', 'utf-8');
+
+    assert.throws(() => installVibeExport(src, { vibeHome }), VibeInstallConflictError);
+
+    const forced = installVibeExport(src, { vibeHome, force: true });
+    assert.ok(forced.overwritten.includes(join('prompts', 'force-agent.md')));
+    assert.match(readFileSync(join(vibeHome, 'prompts', 'force-agent.md'), 'utf-8'), /Updated soul/);
+    assert.equal(readFileSync(join(vibeHome, 'prompts', 'other.md'), 'utf-8'), 'Keep me\n');
+    rmFixture(src);
+  });
+
+  test('symlink containment refuses symlinked vibeHome, symlinked destination, and symlinked source skill files', () => {
+    const src = makeSkillAgent('sym-agent', 'Body');
+    const outside = mkTmp('outside');
+
+    // 1. Symlinked destination inside vibeHome
+    const vibeHome1 = mkTmp('vibe-sym1');
+    mkdirSync(join(vibeHome1, 'agents'), { recursive: true });
+    symlinkSync(join(outside, 'escape.toml'), join(vibeHome1, 'agents', 'sym-agent.toml'));
+    assert.throws(() => installVibeExport(src, { vibeHome: vibeHome1 }), /symlink/i);
+    assert.ok(!existsSync(join(outside, 'escape.toml')));
+
+    // 2. Symlinked vibeHome itself
+    const vibeHome2 = join(mkTmp('vibe-sym2-parent'), 'link-home');
+    symlinkSync(outside, vibeHome2);
+    assert.throws(() => installVibeExport(src, { vibeHome: vibeHome2 }), /symlink/i);
+
+    // 3. Symlink inside source skill tree
+    const srcSym = makeSkillAgent('sym-src', 'Body');
+    writeFileSync(join(outside, 'secret.txt'), 'secret', 'utf-8');
+    symlinkSync(join(outside, 'secret.txt'), join(srcSym, 'skills', 'check', 'leak.txt'));
+    const vibeHome3 = mkTmp('vibe-sym3');
+    assert.throws(() => installVibeExport(srcSym, { vibeHome: vibeHome3 }), /symlink/i);
+
+    rmFixture(src);
+    rmFixture(srcSym);
+  });
+
+  test('recovery from a mid-install write failure rolls back new and overwritten files', () => {
+    const src = makeSkillAgent('rollback-agent', 'Body');
+    const vibeHome = mkTmp('vibe-rollback');
+    installVibeExport(src, { vibeHome });
+
+    // Mutate SOUL.md and SKILL.md so multiple files will be overwritten with force: true
+    writeFileSync(join(src, 'SOUL.md'), '# rollback-agent\n\nMutated soul.\n', 'utf-8');
+    writeFileSync(
+      join(src, 'skills', 'check', 'SKILL.md'),
+      "---\nname: check\ndescription: 'Check skill'\n---\n\nMutated body\n",
+      'utf-8',
+    );
+    const originalPrompt = readFileSync(join(vibeHome, 'prompts', 'rollback-agent.md'), 'utf-8');
+    const originalSkill = readFileSync(
+      join(vibeHome, 'plugins', 'rollback-agent', 'skills', 'check', 'SKILL.md'),
+      'utf-8',
+    );
+
+    let count = 0;
+    assert.throws(
+      () =>
+        installVibeExport(src, {
+          vibeHome,
+          force: true,
+          writeFileFn: (destPath, content) => {
+            count++;
+            if (count === 2) throw new Error('Simulated disk failure');
+            writeFileSync(destPath, content);
+          },
+        }),
+      /Simulated disk failure/,
+    );
+
+    // Both files must be restored to their exact pre-install bytes
+    assert.equal(readFileSync(join(vibeHome, 'prompts', 'rollback-agent.md'), 'utf-8'), originalPrompt);
+    assert.equal(
+      readFileSync(join(vibeHome, 'plugins', 'rollback-agent', 'skills', 'check', 'SKILL.md'), 'utf-8'),
+      originalSkill,
+    );
+    rmFixture(src);
+  });
+
+  test('duplicate destination name (child colliding with lead) is rejected before writes', () => {
+    const dir = mkTmp('dup-agent');
+    writeFileSync(
+      join(dir, 'agent.yaml'),
+      [
+        "spec_version: '0.1.0'",
+        'name: worker',
+        "version: '1.0.0'",
+        "description: 'Lead'",
+        'agents:',
+        '  worker:',
+        "    description: 'Duplicate child'",
+      ].join('\n') + '\n',
+      'utf-8',
+    );
+    const vibeHome = mkTmp('vibe-dup');
+    assert.throws(() => installVibeExport(dir, { vibeHome }), /Duplicate agent name/);
+    assert.ok(!existsSync(join(vibeHome, 'agents')));
+    rmFixture(dir);
   });
 });

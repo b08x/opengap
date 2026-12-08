@@ -11,4 +11,11 @@ export { exportToGeminiString, exportToGemini } from './gemini.js';
 export { exportToCodexString, exportToCodex } from './codex.js';
 export { exportToKiroString, exportToKiro } from './kiro.js';
 export { exportToGitclawString, exportToGitclaw } from './gitclaw.js';
-export { exportToVibe, exportToVibeString, writeVibeBundle } from './vibe.js';
+export {
+  exportToVibe,
+  exportToVibeString,
+  writeVibeBundle,
+  classifyVibeExportComponents,
+  planVibeInstall,
+  installVibeExport,
+} from './vibe.js';
