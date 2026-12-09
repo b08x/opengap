@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkillMetadata } from '../utils/skill-loader.js';
-import { buildMcpServersConfig } from './shared.js';
+import { buildMcpServersConfig, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Merge parent agent content into the current agent directory.
@@ -66,11 +66,11 @@ export interface ClaudeCodeExport {
   mcpConfig: Record<string, unknown> | null;
 }
 
-export function exportToClaudeCode(dir: string): ClaudeCodeExport {
+export function exportToClaudeCode(dir: string, modelOverrides?: ExportModelOverrides): ClaudeCodeExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
-  const instructions = buildInstructions(agentDir, manifest);
+  const instructions = buildInstructions(agentDir, manifest, modelOverrides);
   const mcpServers = buildMcpServersConfig(manifest.mcp_servers);
   const mcpConfig = mcpServers ? { mcpServers } : null;
 
@@ -80,8 +80,8 @@ export function exportToClaudeCode(dir: string): ClaudeCodeExport {
 /**
  * Export as a single string (for `gitagent export -f claude-code`).
  */
-export function exportToClaudeCodeString(dir: string): string {
-  const exp = exportToClaudeCode(dir);
+export function exportToClaudeCodeString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToClaudeCode(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === CLAUDE.md ===');
@@ -98,6 +98,7 @@ export function exportToClaudeCodeString(dir: string): string {
 function buildInstructions(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): string {
   // Check for installed parent agent (extends)
   const parentDir = join(agentDir, '.gitagent', 'parent');
@@ -156,8 +157,9 @@ function buildInstructions(
   }
 
   // Model preferences as comments
-  if (manifest.model?.preferred) {
-    parts.push(`<!-- Model: ${manifest.model.preferred} -->`);
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    parts.push(`<!-- Model: ${effectiveModel.model} -->`);
   }
 
   // Compliance constraints

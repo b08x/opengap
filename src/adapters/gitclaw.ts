@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills } from '../utils/skill-loader.js';
+import { resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to gitclaw format.
@@ -27,11 +28,11 @@ export interface GitclawExport {
   hooks: string | null;
 }
 
-export function exportToGitclaw(dir: string): GitclawExport {
+export function exportToGitclaw(dir: string, modelOverrides?: ExportModelOverrides): GitclawExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
-  const agentYaml = buildAgentYaml(agentDir, manifest);
+  const agentYaml = buildAgentYaml(agentDir, manifest, modelOverrides);
   const soulMd = loadFileIfExists(join(agentDir, 'SOUL.md'));
   const rulesMd = loadFileIfExists(join(agentDir, 'RULES.md'));
   const dutiesMd = loadFileIfExists(join(agentDir, 'DUTIES.md'));
@@ -43,8 +44,8 @@ export function exportToGitclaw(dir: string): GitclawExport {
   return { agentYaml, soulMd, rulesMd, dutiesMd, knowledgeIndex, skills, tools, hooks };
 }
 
-export function exportToGitclawString(dir: string): string {
-  const exp = exportToGitclaw(dir);
+export function exportToGitclawString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToGitclaw(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === agent.yaml ===');
@@ -91,6 +92,7 @@ export function exportToGitclawString(dir: string): string {
 function buildAgentYaml(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): string {
   const gc: Record<string, unknown> = {
     spec_version: '0.1.0',
@@ -103,15 +105,16 @@ function buildAgentYaml(
   if (manifest.license) gc.license = manifest.license;
 
   // Model: convert to gitclaw "provider:model-id" format
-  if (manifest.model) {
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (manifest.model || effectiveModel?.model) {
     const model: Record<string, unknown> = {};
-    if (manifest.model.preferred) {
-      model.preferred = toGitclawModel(manifest.model.preferred);
+    if (effectiveModel?.model) {
+      model.preferred = toGitclawModel(effectiveModel.model);
     }
-    if (manifest.model.fallback) {
+    if (manifest.model?.fallback) {
       model.fallback = manifest.model.fallback.map(toGitclawModel);
     }
-    if (manifest.model.constraints) {
+    if (manifest.model?.constraints) {
       model.constraints = manifest.model.constraints;
     }
     gc.model = model;

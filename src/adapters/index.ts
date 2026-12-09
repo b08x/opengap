@@ -1,3 +1,4 @@
+export { type ExportModelOverrides, type ResolvedModelSelection } from './shared.js';
 export { exportToSystemPrompt } from './system-prompt.js';
 export { exportToClaudeCode, exportToClaudeCodeString } from './claude-code.js';
 export { exportToOpenAI } from './openai.js';

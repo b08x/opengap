@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildMcpServersMarkdown } from './shared.js';
+import { buildMcpServersMarkdown, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to Nanobot format.
@@ -18,11 +18,11 @@ export interface NanobotExport {
   systemPrompt: string;
 }
 
-export function exportToNanobot(dir: string): NanobotExport {
+export function exportToNanobot(dir: string, modelOverrides?: ExportModelOverrides): NanobotExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
-  const config = buildNanobotConfig(manifest);
+  const config = buildNanobotConfig(manifest, modelOverrides);
   const systemPrompt = buildSystemPrompt(agentDir, manifest);
 
   return { config, systemPrompt };
@@ -31,8 +31,8 @@ export function exportToNanobot(dir: string): NanobotExport {
 /**
  * Export as a single string (for `gitagent export -f nanobot`).
  */
-export function exportToNanobotString(dir: string): string {
-  const exp = exportToNanobot(dir);
+export function exportToNanobotString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToNanobot(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === config.json ===');
@@ -44,9 +44,10 @@ export function exportToNanobotString(dir: string): string {
   return parts.join('\n');
 }
 
-function buildNanobotConfig(manifest: ReturnType<typeof loadAgentManifest>): object {
-  const model = mapModelName(manifest.model?.preferred ?? 'anthropic/claude-sonnet-4-5-20250929');
-  const provider = model.split('/')[0] ?? 'anthropic';
+function buildNanobotConfig(manifest: ReturnType<typeof loadAgentManifest>, modelOverrides?: ExportModelOverrides): object {
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  const model = mapModelName(effectiveModel?.model ?? 'anthropic/claude-sonnet-4-5-20250929');
+  const provider = effectiveModel?.providerId ?? model.split('/')[0] ?? 'anthropic';
 
   const config: Record<string, unknown> = {
     providers: {

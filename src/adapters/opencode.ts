@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildComplianceSection, buildMcpServersConfig } from './shared.js';
+import { buildComplianceSection, buildMcpServersConfig, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to OpenCode format.
@@ -19,12 +19,12 @@ export interface OpenCodeExport {
   config: Record<string, unknown>;
 }
 
-export function exportToOpenCode(dir: string): OpenCodeExport {
+export function exportToOpenCode(dir: string, modelOverrides?: ExportModelOverrides): OpenCodeExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const instructions = buildInstructions(agentDir, manifest);
-  const config = buildConfig(manifest);
+  const config = buildConfig(manifest, modelOverrides);
 
   return { instructions, config };
 }
@@ -32,8 +32,8 @@ export function exportToOpenCode(dir: string): OpenCodeExport {
 /**
  * Export as a single string (for `gitagent export -f opencode`).
  */
-export function exportToOpenCodeString(dir: string): string {
-  const exp = exportToOpenCode(dir);
+export function exportToOpenCodeString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToOpenCode(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === AGENTS.md ===');
@@ -171,14 +171,15 @@ function buildInstructions(
   return parts.join('\n').trimEnd() + '\n';
 }
 
-function buildConfig(manifest: ReturnType<typeof loadAgentManifest>): Record<string, unknown> {
+function buildConfig(manifest: ReturnType<typeof loadAgentManifest>, modelOverrides?: ExportModelOverrides): Record<string, unknown> {
   const config: Record<string, unknown> = {};
 
   // Map model preference to OpenCode provider/model config
-  if (manifest.model?.preferred) {
-    const model = manifest.model.preferred;
-    const provider = inferProvider(model);
-    config.model = `${provider}/${model}`;
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    const model = effectiveModel.model;
+    const provider = effectiveModel.providerId ?? inferProvider(model);
+    config.model = model.includes('/') ? model : `${provider}/${model}`;
     config.provider = {
       [provider]: {
         npm: getNpmPackage(provider),

@@ -3,7 +3,7 @@ import { join, resolve, basename } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildMcpServersConfig } from './shared.js';
+import { buildMcpServersConfig, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to Cursor rules format.
@@ -33,14 +33,14 @@ export interface CursorExport {
   mcpConfig: Record<string, unknown> | null;
 }
 
-export function exportToCursor(dir: string): CursorExport {
+export function exportToCursor(dir: string, modelOverrides?: ExportModelOverrides): CursorExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const rules: CursorRule[] = [];
 
   // --- Global rule: SOUL.md + RULES.md → alwaysApply: true ---
-  const globalRule = buildGlobalRule(agentDir, manifest);
+  const globalRule = buildGlobalRule(agentDir, manifest, modelOverrides);
   if (globalRule) {
     rules.push(globalRule);
   }
@@ -63,8 +63,8 @@ export function exportToCursor(dir: string): CursorExport {
  * Export as a single string showing the files that would be written.
  * Used by `gitagent export --format cursor`.
  */
-export function exportToCursorString(dir: string): string {
-  const exp = exportToCursor(dir);
+export function exportToCursorString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToCursor(dir, modelOverrides);
   const parts: string[] = [];
 
   for (const rule of exp.rules) {
@@ -89,6 +89,7 @@ export function exportToCursorString(dir: string): string {
 function buildGlobalRule(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): CursorRule | null {
   const soul = loadFileIfExists(join(agentDir, 'SOUL.md'));
   const rules = loadFileIfExists(join(agentDir, 'RULES.md'));
@@ -113,6 +114,11 @@ function buildGlobalRule(
     bodyParts.push('## Rules & Constraints');
     bodyParts.push('');
     bodyParts.push(rules.trim());
+  }
+
+  if (modelOverrides?.lead?.model) {
+    if (bodyParts.length > 0) bodyParts.push('');
+    bodyParts.push(`<!-- Model: ${modelOverrides.lead.model} -->`);
   }
 
   const content = buildMdcFile(frontmatter, bodyParts.join('\n'));

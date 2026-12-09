@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildComplianceSection } from './shared.js';
+import { buildComplianceSection, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to AWS Kiro CLI custom agent format.
@@ -20,18 +20,18 @@ export interface KiroExport {
   prompt: string;
 }
 
-export function exportToKiro(dir: string): KiroExport {
+export function exportToKiro(dir: string, modelOverrides?: ExportModelOverrides): KiroExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const prompt = buildPrompt(agentDir, manifest);
-  const config = buildConfig(agentDir, manifest);
+  const config = buildConfig(agentDir, manifest, modelOverrides);
 
   return { config, prompt };
 }
 
-export function exportToKiroString(dir: string): string {
-  const exp = exportToKiro(dir);
+export function exportToKiroString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToKiro(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === .kiro/agents/<name>.json ===');
@@ -156,6 +156,7 @@ function buildPrompt(
 function buildConfig(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {};
 
@@ -167,8 +168,9 @@ function buildConfig(
   // Use file:// URI for prompt so the markdown file is maintained separately
   config.prompt = 'file://./prompt.md';
 
-  if (manifest.model?.preferred) {
-    config.model = manifest.model.preferred;
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    config.model = effectiveModel.model;
   }
 
   // Collect tools from skills and tool definitions

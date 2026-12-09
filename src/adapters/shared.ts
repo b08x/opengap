@@ -1,4 +1,31 @@
 import { loadAgentManifest, type AgentManifest } from '../utils/loader.js';
+import type { ExportModelOverrides, ResolvedModelSelection } from '../utils/model-adaptation.js';
+
+export type { ExportModelOverrides, ResolvedModelSelection };
+
+/**
+ * Resolve the effective model selection for an agent (lead or sub-agent),
+ * honoring export-time overrides while remaining deterministic when omitted.
+ */
+export function resolveEffectiveModel(
+  manifest: AgentManifest,
+  overrides?: ExportModelOverrides,
+  agentKey?: string,
+): ResolvedModelSelection | undefined {
+  if (agentKey && overrides?.agents?.[agentKey]) {
+    return overrides.agents[agentKey];
+  }
+  if (!agentKey && overrides?.lead) {
+    return overrides.lead;
+  }
+  if (manifest.model?.preferred) {
+    return { model: manifest.model.preferred };
+  }
+  if (agentKey && overrides?.lead) {
+    return overrides.lead;
+  }
+  return undefined;
+}
 
 /**
  * Build a markdown compliance constraints section from a gitagent manifest.

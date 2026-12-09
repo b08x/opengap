@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildMcpServersMarkdown } from './shared.js';
+import { buildMcpServersMarkdown, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to OpenClaw workspace format.
@@ -33,12 +33,12 @@ export interface OpenClawExport {
   subAgents: SubAgentExport[];
 }
 
-export function exportToOpenClaw(dir: string): OpenClawExport {
+export function exportToOpenClaw(dir: string, modelOverrides?: ExportModelOverrides): OpenClawExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   // --- openclaw.json config ---
-  const config = buildOpenClawConfig(agentDir, manifest);
+  const config = buildOpenClawConfig(agentDir, manifest, modelOverrides);
 
   // --- SOUL.md (passthrough) ---
   const soulMd = loadFileIfExists(join(agentDir, 'SOUL.md')) ?? `# ${manifest.name}\n${manifest.description}`;
@@ -62,8 +62,8 @@ export function exportToOpenClaw(dir: string): OpenClawExport {
  * Export as a single string (for `gitagent export -f openclaw`).
  * Returns the openclaw.json + workspace files concatenated for display.
  */
-export function exportToOpenClawString(dir: string): string {
-  const exp = exportToOpenClaw(dir);
+export function exportToOpenClawString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToOpenClaw(dir, modelOverrides);
   const parts: string[] = [];
   const hasSubAgents = exp.subAgents.length > 0;
   const mainPrefix = hasSubAgents ? `workspace-${exp.config && (exp.config as Record<string, Record<string, string[]>>).agents?.list?.[0] || 'main'}` : 'workspace';
@@ -111,8 +111,13 @@ export function exportToOpenClawString(dir: string): string {
   return parts.join('\n');
 }
 
-function buildOpenClawConfig(agentDir: string, manifest: ReturnType<typeof loadAgentManifest>): object {
-  const mainModel = mapModelName(manifest.model?.preferred ?? 'anthropic/claude-sonnet-4-5-20250929');
+function buildOpenClawConfig(
+  agentDir: string,
+  manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
+): object {
+  const effectiveLead = resolveEffectiveModel(manifest, modelOverrides);
+  const mainModel = mapModelName(effectiveLead?.model ?? 'anthropic/claude-sonnet-4-5-20250929');
 
   // Check for sub-agents → multi-agent config
   if (manifest.agents && Object.keys(manifest.agents).length > 0) {
@@ -124,8 +129,8 @@ function buildOpenClawConfig(agentDir: string, manifest: ReturnType<typeof loadA
 
     for (const name of Object.keys(manifest.agents)) {
       const subDir = join(agentDir, 'agents', name);
-      let subModel = mainModel;
-      if (existsSync(join(subDir, 'agent.yaml'))) {
+      let subModel = modelOverrides?.agents?.[name]?.model ? mapModelName(modelOverrides.agents[name]!.model) : mainModel;
+      if (!modelOverrides?.agents?.[name]?.model && existsSync(join(subDir, 'agent.yaml'))) {
         try {
           const subManifest = loadAgentManifest(subDir);
           if (subManifest.model?.preferred) {

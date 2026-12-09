@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildComplianceSection, buildMcpServersConfig } from './shared.js';
+import { buildComplianceSection, buildMcpServersConfig, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to Google Gemini CLI format.
@@ -19,12 +19,12 @@ export interface GeminiExport {
   settings: Record<string, unknown>;
 }
 
-export function exportToGemini(dir: string): GeminiExport {
+export function exportToGemini(dir: string, modelOverrides?: ExportModelOverrides): GeminiExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const instructions = buildInstructions(agentDir, manifest);
-  const settings = buildSettings(agentDir, manifest);
+  const settings = buildSettings(agentDir, manifest, modelOverrides);
 
   return { instructions, settings };
 }
@@ -32,8 +32,8 @@ export function exportToGemini(dir: string): GeminiExport {
 /**
  * Export as a single string (for `gitagent export -f gemini`).
  */
-export function exportToGeminiString(dir: string): string {
-  const exp = exportToGemini(dir);
+export function exportToGeminiString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToGemini(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === GEMINI.md ===');
@@ -193,15 +193,17 @@ function buildInstructions(
 function buildSettings(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): Record<string, unknown> {
   const settings: Record<string, unknown> = {};
 
   // Model preference - Gemini CLI expects object format
-  if (manifest.model?.preferred) {
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
     // Extract provider from model name or default to google
-    const modelName = manifest.model.preferred;
-    const provider = modelName.includes('claude') ? 'anthropic' : 
-                     modelName.includes('gpt') ? 'openai' : 'google';
+    const modelName = effectiveModel.model;
+    const provider = effectiveModel.providerId ?? (modelName.includes('claude') ? 'anthropic' : 
+                     modelName.includes('gpt') ? 'openai' : 'google');
     
     settings.model = {
       id: modelName,

@@ -17,7 +17,13 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists, type AgentManifest } from '../utils/loader.js';
 import { parseSkillMd } from '../utils/skill-loader.js';
-import { buildComplianceSection, buildMcpServersConfig, buildMcpServersMarkdown } from './shared.js';
+import {
+  buildComplianceSection,
+  buildMcpServersConfig,
+  buildMcpServersMarkdown,
+  resolveEffectiveModel,
+  type ExportModelOverrides,
+} from './shared.js';
 import { serializeToml, formatTomlValue } from '../utils/toml.js';
 import { warn } from '../utils/format.js';
 import {
@@ -88,15 +94,15 @@ export function resolveWithin(root: string, relPath: string): string {
 // ---------------------------------------------------------------------------
 
 /** Export a gitagent directory to a Mistral Vibe workspace bundle. */
-export function exportToVibe(dir: string): VibeExport {
+export function exportToVibe(dir: string, modelOverrides?: ExportModelOverrides): VibeExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
   const skills = collectVibeSkills(agentDir);
   return {
     instructions: buildVibeInstructions(agentDir, manifest),
-    config: buildVibeConfig(manifest, skills),
+    config: buildVibeConfig(manifest, skills, modelOverrides),
     mcp: buildMcpServersConfig(manifest.mcp_servers),
-    subagents: buildVibeSubagents(agentDir, manifest),
+    subagents: buildVibeSubagents(agentDir, manifest, modelOverrides),
     skills,
   };
 }
@@ -105,8 +111,8 @@ export function exportToVibe(dir: string): VibeExport {
  * Export as a single delimited string (for `gitagent export -f vibe`).
  * Every section header is machine-findable with "# === <path> ===".
  */
-export function exportToVibeString(dir: string): string {
-  const exp = exportToVibe(dir);
+export function exportToVibeString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToVibe(dir, modelOverrides);
   const parts: string[] = [];
   parts.push('# === AGENTS.md ===');
   parts.push(exp.instructions);
@@ -170,11 +176,15 @@ function vibeSkillParses(sourceDir: string): boolean {
 // Subagent TOML (EX-02; MS-02 validation before synthesis)
 // ---------------------------------------------------------------------------
 
-function buildVibeSubagents(agentDir: string, manifest: AgentManifest): VibeSubagentExport[] {
+function buildVibeSubagents(
+  agentDir: string,
+  manifest: AgentManifest,
+  modelOverrides?: ExportModelOverrides,
+): VibeSubagentExport[] {
   if (!manifest.agents) return [];
   const out: VibeSubagentExport[] = [];
   for (const [name, config] of Object.entries(manifest.agents)) {
-    out.push(buildVibeSubagent(agentDir, name, config ?? {}));
+    out.push(buildVibeSubagent(agentDir, name, config ?? {}, modelOverrides));
   }
   return out;
 }
@@ -183,6 +193,7 @@ function buildVibeSubagent(
   agentDir: string,
   name: string,
   config: NonNullable<AgentManifest['agents']>[string],
+  modelOverrides?: ExportModelOverrides,
 ): VibeSubagentExport {
   assertSafeVibeName(name, 'subagent'); // MS-02: reject before anything is written
   const description = config?.description ?? name;
@@ -194,6 +205,10 @@ function buildVibeSubagent(
     description,
     prompt,
   };
+  const subModel = modelOverrides?.agents?.[name]?.model;
+  if (subModel) {
+    doc.active_model = subModel;
+  }
   const delegationTriggers = config?.delegation?.triggers;
   if (delegationTriggers && delegationTriggers.length > 0) {
     doc.tools = delegationTriggers;
@@ -205,7 +220,11 @@ function buildVibeSubagent(
 // .vibe/config.toml (EX-06)
 // ---------------------------------------------------------------------------
 
-function buildVibeConfig(manifest: AgentManifest, skills: VibeSkillExport[]): string {
+function buildVibeConfig(
+  manifest: AgentManifest,
+  skills: VibeSkillExport[],
+  modelOverrides?: ExportModelOverrides,
+): string {
   const doc: Record<string, unknown> = {
     default_agent: manifest.name,
   };
@@ -213,8 +232,9 @@ function buildVibeConfig(manifest: AgentManifest, skills: VibeSkillExport[]): st
     doc.skill_paths = ['.vibe/skills'];
     doc.enabled_skills = skills.map(s => s.name);
   }
-  if (manifest.model?.preferred) {
-    doc.model = { provider: 'mistral', model: manifest.model.preferred };
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    doc.model = { provider: effectiveModel.providerId ?? 'mistral', model: effectiveModel.model };
   }
   return serializeToml(doc);
 }
@@ -501,6 +521,7 @@ export interface VibeInstallPlan {
 
 export interface VibeInstallOptions extends VibeInstallFilesOptions {
   vibeHome?: string;
+  modelOverrides?: ExportModelOverrides;
 }
 
 export interface VibeInstallSummary {
@@ -565,7 +586,10 @@ export function resolveVibeActiveModel(preferred?: string): string {
  * Inspect an OpenGAP repository and classify its exportable Vibe components.
  * Parsed skills, translatable MCP servers, and on-demand knowledge trigger plugin export.
  */
-export function classifyVibeExportComponents(dir: string): VibeComponentClassification {
+export function classifyVibeExportComponents(
+  dir: string,
+  modelOverrides?: ExportModelOverrides,
+): VibeComponentClassification {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
   assertValidVibeAgentName(manifest.name, 'agent');
@@ -594,7 +618,7 @@ export function classifyVibeExportComponents(dir: string): VibeComponentClassifi
       name: manifest.name,
       displayName: formatDisplayName(manifest.name),
       description: manifest.description || manifest.name,
-      model: resolveVibeActiveModel(manifest.model?.preferred),
+      model: modelOverrides?.lead?.model ?? resolveVibeActiveModel(manifest.model?.preferred),
       instructions: buildVibeInstructions(agentDir, manifest),
       manifest,
     },
@@ -1308,8 +1332,8 @@ function listFilesRecursive(rootDir: string, prefix = ''): string[] {
 /**
  * Build the complete in-memory destination file list for a Vibe home install.
  */
-export function planVibeInstall(dir: string): VibeInstallPlan {
-  const classified = classifyVibeExportComponents(dir);
+export function planVibeInstall(dir: string, modelOverrides?: ExportModelOverrides): VibeInstallPlan {
+  const classified = classifyVibeExportComponents(dir, modelOverrides);
   const files: PlannedVibeFile[] = [];
 
   if (classified.mode === 'standalone') {
@@ -1563,7 +1587,7 @@ export function installVibeExport(
   dir: string,
   options: VibeInstallOptions = {},
 ): VibeInstallSummary {
-  const plan = planVibeInstall(dir);
+  const plan = planVibeInstall(dir, options.modelOverrides);
   const vibeHome = options.vibeHome ? resolve(options.vibeHome) : resolveVibeHome();
   const result = installPlannedVibeFiles(vibeHome, plan.files, {
     force: options.force,

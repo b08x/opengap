@@ -16,7 +16,7 @@ import {
   loadYamlIfExists,
   type AgentManifest,
 } from '../utils/loader.js';
-import { buildComplianceSection, buildMcpServersConfig } from './shared.js';
+import { buildComplianceSection, buildMcpServersConfig, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 export type AntigravityInstallScope = 'workspace' | 'global';
 export type AntigravityExportMode = 'standalone' | 'plugin';
@@ -30,6 +30,8 @@ export interface AntigravityExportOptions {
   cwd?: string;
   /** Home directory override for `global` install (defaults to `os.homedir()`). */
   homeDir?: string;
+  /** Optional export-time model overrides for lead and sub-agents. */
+  modelOverrides?: ExportModelOverrides;
 }
 
 export interface AntigravityExportResult {
@@ -184,6 +186,7 @@ function buildAgentMarkdown(params: {
   mainAgent: boolean;
   subagent: boolean;
   model?: string;
+  reasoningEffort?: string;
   skills: string[];
   rules: string[];
   subAgents?: string[];
@@ -200,6 +203,9 @@ function buildAgentMarkdown(params: {
 
   if (params.model) {
     frontmatter.model = params.model;
+  }
+  if (params.reasoningEffort) {
+    frontmatter.reasoning_effort = params.reasoningEffort;
   }
 
   if (params.skills.length > 0) {
@@ -474,18 +480,22 @@ function emitAgents(params: {
   availableSkills: string[];
   emittedRuleFiles: string[];
   written: string[];
+  modelOverrides?: ExportModelOverrides;
 }): void {
-  const { agentDir, outputDir, agentName, manifest, subAgents, availableSkills, emittedRuleFiles, written } = params;
+  const { agentDir, outputDir, agentName, manifest, subAgents, availableSkills, emittedRuleFiles, written, modelOverrides } = params;
   const isMultiAgent = subAgents.length > 0;
   const rootSkillSet = new Set((manifest.skills ?? []).filter((s) => availableSkills.includes(s)));
   const rootSkills = rootSkillSet.size > 0 ? Array.from(rootSkillSet) : availableSkills;
+  const leadSel = resolveEffectiveModel(manifest, modelOverrides);
+  const leadModel = leadSel?.model;
 
   const rootAgentMd = buildAgentMarkdown({
     name: agentName,
     description: manifest.description,
     mainAgent: true,
     subagent: false,
-    model: manifest.model?.preferred,
+    model: leadModel,
+    reasoningEffort: leadSel?.reasoningLevel,
     skills: rootSkills,
     rules: emittedRuleFiles,
     subAgents: isMultiAgent ? subAgents.map((s) => s.name) : undefined,
@@ -496,12 +506,15 @@ function emitAgents(params: {
 
   for (const sub of subAgents) {
     const subSkills = (sub.manifest.skills ?? []).filter((s) => availableSkills.includes(s));
+    const subSel = resolveEffectiveModel(sub.manifest, modelOverrides, sub.name);
+    const subModel = subSel?.model ?? leadModel;
     const subMd = buildAgentMarkdown({
       name: sub.name,
       description: sub.manifest.description,
       mainAgent: false,
       subagent: true,
-      model: sub.manifest.model?.preferred ?? manifest.model?.preferred,
+      model: subModel,
+      reasoningEffort: subSel?.reasoningLevel ?? leadSel?.reasoningLevel,
       skills: subSkills,
       rules: emittedRuleFiles,
       soul: loadFileIfExists(join(sub.dir, 'SOUL.md')),
@@ -573,7 +586,7 @@ export function exportToAntigravity(
   const availableSkills = copySkills(agentDir, outputDir, written);
   const emittedRuleFiles = emitRules(agentDir, outputDir, agentName, manifest, isMultiAgent, written);
   emitWorkflowCommands(agentDir, outputDir, written);
-  emitAgents({ agentDir, outputDir, agentName, manifest, subAgents, availableSkills, emittedRuleFiles, written });
+  emitAgents({ agentDir, outputDir, agentName, manifest, subAgents, availableSkills, emittedRuleFiles, written, modelOverrides: options.modelOverrides });
 
   if (isMultiAgent) {
     emitPluginFiles({ agentDir, outputDir, agentName, manifest, subAgents, availableSkills, written });

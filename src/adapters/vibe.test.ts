@@ -293,7 +293,7 @@ describe('vibe export: exportToVibe / exportToVibeString (EX-01..EX-08; TST-01)'
 
     const isolatedHome = mkTmp('home');
     const vibeHome = join(isolatedHome, '.vibe');
-    const run = runCli(['export', '-f', 'vibe', '-d', dir], { HOME: isolatedHome, VIBE_HOME: vibeHome });
+    const run = runCli(['export', '-f', 'vibe', '-d', dir, '--model', 'devstral-small-2505'], { HOME: isolatedHome, VIBE_HOME: vibeHome });
     assert.equal(run.status, 0, `export -f vibe failed: ${run.stderr}`);
     assert.match(run.stdout, /vibe \(standalone\)/);
     assert.match(run.stdout, new RegExp(vibeHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -303,12 +303,15 @@ describe('vibe export: exportToVibe / exportToVibeString (EX-01..EX-08; TST-01)'
     const untouchedHome = mkTmp('untouched-home');
     const untouchedVibeHome = join(untouchedHome, '.vibe');
     const outFile = join(mkTmp('out'), 'bundle.txt');
-    const runFile = runCli(['export', '-f', 'vibe', '-d', dir, '-o', outFile], {
+    const runFile = runCli(['export', '-f', 'vibe', '-d', dir, '-o', outFile, '--model', 'devstral-small-2505'], {
       HOME: untouchedHome,
       VIBE_HOME: untouchedVibeHome,
     });
     assert.equal(runFile.status, 0);
-    assert.equal(readFileSync(outFile, 'utf-8').trimEnd(), exportToVibeString(dir).trimEnd());
+    assert.equal(
+      readFileSync(outFile, 'utf-8').trimEnd(),
+      exportToVibeString(dir, { lead: { model: 'devstral-small-2505' } }).trimEnd(),
+    );
     assert.ok(!existsSync(untouchedVibeHome), '-o FILE must leave VIBE_HOME untouched');
     rmFixture(dir);
   });

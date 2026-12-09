@@ -10,7 +10,7 @@ import {
   type AgentManifest,
 } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildComplianceSection, buildMcpServersConfig } from './shared.js';
+import { buildComplianceSection, buildMcpServersConfig, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 export type CodexInstallScope = 'workspace' | 'global';
 export type CodexExportMode = 'standalone' | 'plugin';
@@ -24,6 +24,8 @@ export interface CodexExportOptions {
   cwd?: string;
   /** Home directory override for `global` install (defaults to `os.homedir()`). */
   homeDir?: string;
+  /** Optional export-time model overrides for lead and sub-agents. */
+  modelOverrides?: ExportModelOverrides;
 }
 
 export interface CodexExportResult {
@@ -53,12 +55,12 @@ export interface CodexExport {
 /**
  * Export a gitagent directory to Codex CLI format.
  */
-export function exportToCodex(dir: string): CodexExport {
+export function exportToCodex(dir: string, modelOverrides?: ExportModelOverrides): CodexExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const instructions = buildInstructions(agentDir, manifest);
-  const config = buildConfig(manifest);
+  const config = buildConfig(manifest, modelOverrides);
 
   return { instructions, config };
 }
@@ -66,8 +68,8 @@ export function exportToCodex(dir: string): CodexExport {
 /**
  * Export as a single string (for `gitagent export -f codex`).
  */
-export function exportToCodexString(dir: string): string {
-  const exp = exportToCodex(dir);
+export function exportToCodexString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToCodex(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push('# === AGENTS.md ===');
@@ -197,20 +199,24 @@ function buildInstructions(
   return parts.join('\n').trimEnd() + '\n';
 }
 
-function buildConfig(manifest: ReturnType<typeof loadAgentManifest>): Record<string, unknown> {
+function buildConfig(manifest: ReturnType<typeof loadAgentManifest>, modelOverrides?: ExportModelOverrides): Record<string, unknown> {
   const config: Record<string, unknown> = {};
 
   // Map model preference to Codex CLI model format
   // Codex CLI config.json accepts: { model: "string", provider?: "openai|azure|..." }
-  if (manifest.model?.preferred) {
-    const model = manifest.model.preferred;
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    const model = effectiveModel.model;
     config.model = model;
 
     // Add provider hint when it can be inferred from the model name
-    const provider = inferProvider(model);
+    const provider = effectiveModel.providerId ?? inferProvider(model);
     if (provider !== 'openai') {
       // Only emit provider when non-default — Codex defaults to openai
       config.provider = provider;
+    }
+    if (effectiveModel.reasoningLevel) {
+      config.reasoning_effort = effectiveModel.reasoningLevel;
     }
   }
 
@@ -373,6 +379,7 @@ function serializeAgentToml(params: {
   name: string;
   description: string;
   model?: string;
+  reasoningEffort?: string;
   developerInstructions: string;
 }): string {
   const lines: string[] = [
@@ -381,6 +388,9 @@ function serializeAgentToml(params: {
   ];
   if (params.model) {
     lines.push(`model = ${JSON.stringify(params.model)}`);
+  }
+  if (params.reasoningEffort) {
+    lines.push(`model_reasoning_effort = ${JSON.stringify(params.reasoningEffort)}`);
   }
   lines.push(
     `developer_instructions = """\n${escapeTomlMultiline(params.developerInstructions.trim())}\n"""`,
@@ -728,10 +738,12 @@ export function exportToCodexBundle(
 
     mkdirSync(outputDir, { recursive: true });
 
+    const leadSel = resolveEffectiveModel(manifest, options.modelOverrides);
     const agentToml = serializeAgentToml({
       name: agentName,
       description: manifest.description,
-      model: manifest.model?.preferred,
+      model: leadSel?.model,
+      reasoningEffort: leadSel?.reasoningLevel,
       developerInstructions: buildDeveloperInstructions(agentDir, manifest),
     });
     writeTargetFile(outputDir, join(agentsDir, `${agentName}.toml`), agentToml, written);
@@ -809,19 +821,25 @@ export function exportToCodexBundle(
   );
 
   // Companion .codex/agents/*.toml role files for root agent and every sub-agent
+  const leadSel = resolveEffectiveModel(manifest, options.modelOverrides);
+  const leadModel = leadSel?.model;
   const rootToml = serializeAgentToml({
     name: agentName,
     description: manifest.description,
-    model: manifest.model?.preferred,
+    model: leadModel,
+    reasoningEffort: leadSel?.reasoningLevel,
     developerInstructions: buildDeveloperInstructions(agentDir, manifest),
   });
   writeTargetFile(outputDir, join(agentsDir, `${agentName}.toml`), rootToml, written);
 
   for (const sub of subAgents) {
+    const subSel = resolveEffectiveModel(sub.manifest, options.modelOverrides, sub.name);
+    const subModel = subSel?.model ?? leadModel;
     const subToml = serializeAgentToml({
       name: sub.name,
       description: sub.manifest.description,
-      model: sub.manifest.model?.preferred ?? manifest.model?.preferred,
+      model: subModel,
+      reasoningEffort: subSel?.reasoningLevel ?? leadSel?.reasoningLevel,
       developerInstructions: buildDeveloperInstructions(sub.dir, sub.manifest),
     });
     writeTargetFile(outputDir, join(agentsDir, `${sub.name}.toml`), subToml, written);

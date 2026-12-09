@@ -3,9 +3,9 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildMcpServersMarkdown } from './shared.js';
+import { buildMcpServersMarkdown, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
-export function exportToOpenAI(dir: string): string {
+export function exportToOpenAI(dir: string, modelOverrides?: ExportModelOverrides): string {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
@@ -41,8 +41,9 @@ export function exportToOpenAI(dir: string): string {
   lines.push(`    name="${manifest.name}",`);
   lines.push(`    instructions="""${systemPrompt.replace(/"""/g, '\\"\\"\\"')}""",`);
 
-  if (manifest.model?.preferred) {
-    lines.push(`    model="${manifest.model.preferred}",`);
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
+  if (effectiveModel?.model) {
+    lines.push(`    model="${effectiveModel.model}",`);
   }
 
   if (tools.length > 0) {

@@ -1,3 +1,4 @@
+import { resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 import { resolve, join } from 'node:path';
 import { loadAgentManifest } from '../utils/loader.js';
 import { exportToSystemPrompt } from './system-prompt.js';
@@ -32,13 +33,14 @@ function resolveModel(model?: string): string {
 /**
  * Export a gitagent directory to a GitHub Models API-ready payload.
  */
-export function exportToGitHub(dir: string): GitHubModelsPayload {
+export function exportToGitHub(dir: string, modelOverrides?: ExportModelOverrides): GitHubModelsPayload {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
   const systemPrompt = exportToSystemPrompt(agentDir);
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
 
   return {
-    model: resolveModel(manifest.model?.preferred),
+    model: resolveModel(effectiveModel?.model),
     messages: [
       { role: 'system', content: systemPrompt },
     ],
@@ -51,7 +53,7 @@ export function exportToGitHub(dir: string): GitHubModelsPayload {
 /**
  * String export for `gitagent export --format github`.
  */
-export function exportToGitHubString(dir: string): string {
-  const payload = exportToGitHub(dir);
+export function exportToGitHubString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const payload = exportToGitHub(dir, modelOverrides);
   return JSON.stringify(payload, null, 2);
 }

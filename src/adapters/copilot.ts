@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildComplianceSection, buildMcpServersMarkdown } from './shared.js';
+import { buildComplianceSection, buildMcpServersMarkdown, type ExportModelOverrides } from './shared.js';
 
 /**
  * Export a gitagent to GitHub Copilot CLI format.
@@ -20,12 +20,12 @@ export interface CopilotExport {
   skills: Array<{ name: string; content: string }>;
 }
 
-export function exportToCopilot(dir: string): CopilotExport {
+export function exportToCopilot(dir: string, modelOverrides?: ExportModelOverrides): CopilotExport {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
   const agentFileName = slugify(manifest.name);
-  const agentMd = buildAgentMd(agentDir, manifest);
+  const agentMd = buildAgentMd(agentDir, manifest, modelOverrides);
   const skills = collectSkills(agentDir);
 
   return { agentMd, agentFileName, skills };
@@ -34,8 +34,8 @@ export function exportToCopilot(dir: string): CopilotExport {
 /**
  * Export as a single string (for `gitagent export -f copilot`).
  */
-export function exportToCopilotString(dir: string): string {
-  const exp = exportToCopilot(dir);
+export function exportToCopilotString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const exp = exportToCopilot(dir, modelOverrides);
   const parts: string[] = [];
 
   parts.push(`# === .github/agents/${exp.agentFileName}.agent.md ===`);
@@ -59,13 +59,17 @@ function slugify(name: string): string {
 function buildAgentMd(
   agentDir: string,
   manifest: ReturnType<typeof loadAgentManifest>,
+  modelOverrides?: ExportModelOverrides,
 ): string {
   const parts: string[] = [];
 
-  // YAML frontmatter — Copilot agent.md supports description and tools
+  // YAML frontmatter — Copilot agent.md supports description, model, and tools
   const frontmatter: Record<string, unknown> = {
     description: manifest.description,
   };
+  if (modelOverrides?.lead?.model) {
+    frontmatter.model = modelOverrides.lead.model;
+  }
 
   // Collect tool names from tools/ directory
   const toolNames = collectToolNames(agentDir);

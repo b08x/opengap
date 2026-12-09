@@ -3,9 +3,9 @@ import { join, resolve } from 'node:path';
 import yaml from 'js-yaml';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills } from '../utils/skill-loader.js';
-import { buildMcpServersMarkdown } from './shared.js';
+import { buildMcpServersMarkdown, type ExportModelOverrides } from './shared.js';
 
-export function exportToCrewAI(dir: string): string {
+export function exportToCrewAI(dir: string, modelOverrides?: ExportModelOverrides): string {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
 
@@ -40,15 +40,20 @@ export function exportToCrewAI(dir: string): string {
   }
 
   // Build CrewAI YAML config
+  const leadAgentConfig: Record<string, unknown> = {
+    role: role.slice(0, 500),
+    goal: goal.slice(0, 500),
+    backstory: backstory.slice(0, 2000),
+    verbose: true,
+    allow_delegation: manifest.delegation?.mode === 'auto',
+  };
+  if (modelOverrides?.lead?.model) {
+    leadAgentConfig.llm = modelOverrides.lead.model;
+  }
+
   const crewConfig: Record<string, unknown> = {
     agents: {
-      [manifest.name]: {
-        role: role.slice(0, 500),
-        goal: goal.slice(0, 500),
-        backstory: backstory.slice(0, 2000),
-        verbose: true,
-        allow_delegation: manifest.delegation?.mode === 'auto',
-      },
+      [manifest.name]: leadAgentConfig,
     },
   };
 
@@ -57,13 +62,18 @@ export function exportToCrewAI(dir: string): string {
     for (const [name, config] of Object.entries(manifest.agents)) {
       const subAgentDir = join(agentDir, 'agents', name);
       const subSoul = loadFileIfExists(join(subAgentDir, 'SOUL.md'));
-
-      (crewConfig.agents as Record<string, unknown>)[name] = {
+      const subConfig: Record<string, unknown> = {
         role: config.description ?? name,
         goal: config.description ?? name,
         backstory: subSoul?.replace(/^#.*$/gm, '').trim().slice(0, 2000) ?? '',
         verbose: true,
       };
+      const subModel = modelOverrides?.agents?.[name]?.model ?? modelOverrides?.lead?.model;
+      if (subModel) {
+        subConfig.llm = subModel;
+      }
+
+      (crewConfig.agents as Record<string, unknown>)[name] = subConfig;
     }
   }
 

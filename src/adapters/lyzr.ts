@@ -1,7 +1,7 @@
 import { resolve, join } from 'node:path';
 import { loadAgentManifest, loadFileIfExists } from '../utils/loader.js';
 import { loadAllSkills, getAllowedTools } from '../utils/skill-loader.js';
-import { buildMcpServersMarkdown } from './shared.js';
+import { buildMcpServersMarkdown, resolveEffectiveModel, type ExportModelOverrides } from './shared.js';
 
 export interface LyzrAgentPayload {
   name: string;
@@ -104,11 +104,12 @@ function buildAgentInstructions(agentDir: string): string {
 /**
  * Export a gitagent directory to a Lyzr API-ready payload for agent creation.
  */
-export function exportToLyzr(dir: string): LyzrAgentPayload {
+export function exportToLyzr(dir: string, modelOverrides?: ExportModelOverrides): LyzrAgentPayload {
   const agentDir = resolve(dir);
   const manifest = loadAgentManifest(agentDir);
+  const effectiveModel = resolveEffectiveModel(manifest, modelOverrides);
 
-  const { provider_id, model } = mapModelToLyzrProvider(manifest.model?.preferred);
+  const { provider_id, model } = mapModelToLyzrProvider(effectiveModel?.model);
   const credentialId = PROVIDER_CREDENTIAL_MAP[provider_id] || 'lyzr_openai';
 
   const instructions = buildAgentInstructions(agentDir);
@@ -153,7 +154,7 @@ export function exportToLyzr(dir: string): LyzrAgentPayload {
 /**
  * String export for the `gitagent export --format lyzr` command.
  */
-export function exportToLyzrString(dir: string): string {
-  const payload = exportToLyzr(dir);
+export function exportToLyzrString(dir: string, modelOverrides?: ExportModelOverrides): string {
+  const payload = exportToLyzr(dir, modelOverrides);
   return JSON.stringify(payload, null, 2);
 }
