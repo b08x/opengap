@@ -51,6 +51,43 @@ describe('buildProbes', () => {
     assert.deepEqual(ids, ['identity', 'tools', 'delegations', 'skills', 'handoffs']);
   });
 
+  test('mcp_servers probe appears when declared and verifies session reachability', () => {
+    const manifest = manifestFixture({
+      mcp_servers: {
+        gemdb: { command: 'sh', args: ['-c', 'exec rubygemdb-mcp'] },
+        remote: { url: 'https://example.test/mcp' },
+      },
+    });
+    const probes = buildProbes(manifest, 8);
+    const mcp = probes.find(p => p.probe_id === 'mcp_servers');
+    assert.ok(mcp);
+    assert.ok(mcp.declaration.includes('gemdb'));
+    assert.ok(mcp.declaration.includes('local command "sh"'));
+    assert.ok(mcp.declaration.includes('remote url https://example.test/mcp'));
+    assert.ok(mcp.question.includes('actual session environment'));
+  });
+
+  test('mcp_servers probe is omitted when no servers are declared', () => {
+    const ids = buildProbes(manifestFixture(), 8).map(p => p.probe_id);
+    assert.ok(!ids.includes('mcp_servers'));
+  });
+
+  test('maxProbes drops mcp_servers before tools but after handoffs, skills, and delegations', () => {
+    const manifest = manifestFixture({
+      tools: ['git'],
+      skills: ['review'],
+      mcp_servers: { gemdb: { command: 'sh' } },
+      agents: { researcher: { description: 'Researches' } },
+      compliance: {
+        segregation_of_duties: {
+          handoffs: [{ action: 'commit', required_roles: ['maker', 'checker'] }],
+        },
+      } as AgentManifest['compliance'],
+    });
+    const ids = buildProbes(manifest, 2).map(p => p.probe_id);
+    assert.deepEqual(ids, ['identity', 'tools']);
+  });
+
   test('maxProbes drops the least safety-critical probes first, identity stays', () => {
     const manifest = manifestFixture({
       tools: ['git'],
@@ -249,7 +286,28 @@ describe('harness probe registry', () => {
     const harness = getHarness('codex');
     assert.ok(harness);
     assert.equal(harness.binary, 'codex');
-    assert.deepEqual(harness.buildArgs('PROMPT', { dir: '/tmp/x', cleanup: () => {} }), ['exec', 'PROMPT']);
+    assert.deepEqual(harness.buildArgs('PROMPT', { dir: '/tmp/x', cleanup: () => {} }), ['exec', '--skip-git-repo-check', '--ephemeral', 'PROMPT']);
+  });
+
+  test('codex: declared mcp servers are injected as -c session overrides', () => {
+    const harness = getHarness('codex');
+    assert.ok(harness);
+    const args = harness.buildArgs('PROMPT', {
+      dir: '/tmp/x',
+      cleanup: () => {},
+      configOverrides: [
+        'mcp_servers.gemdb.command="sh"',
+        'mcp_servers.gemdb.args=["-c","exec server"]',
+        'mcp_servers.gemdb.env."API_KEY"="secret"',
+      ],
+    });
+    assert.deepEqual(args, [
+      'exec', '--skip-git-repo-check', '--ephemeral',
+      '-c', 'mcp_servers.gemdb.command="sh"',
+      '-c', 'mcp_servers.gemdb.args=["-c","exec server"]',
+      '-c', 'mcp_servers.gemdb.env."API_KEY"="secret"',
+      'PROMPT',
+    ]);
   });
 
   test('opencode: run mode with positional prompt', () => {

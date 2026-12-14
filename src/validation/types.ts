@@ -30,6 +30,8 @@ export interface StagedWorkspace {
   dir: string;
   /** Sanitized agent name to select at launch, when the harness needs one. */
   agentName?: string;
+  /** Harness-specific session config overrides (e.g. codex `-c key=value`). */
+  configOverrides?: string[];
   cleanup: () => void;
 }
 
