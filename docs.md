@@ -371,6 +371,11 @@ opengap validate [options]
 |--------|---------|-------------|
 | `-d, --dir <dir>` | `.` | Agent directory |
 | `-c, --compliance` | `false` | Include regulatory compliance validation |
+| `--live` | `false` | Also stage the agent into an agent harness and interview it about its declared functionality |
+| `--harness <name>` | `vibe` | Harness for live validation (`vibe`, `codex`, `opencode`, `antigravity`) |
+| `--timeout <seconds>` | `300` | Timeout for the live harness session |
+| `--max-probes <n>` | `8` | Maximum live probes; least safety-critical drop first |
+| `--json` | `false` | Emit a machine-readable JSON report on stdout |
 
 **What gets validated:**
 
@@ -391,10 +396,21 @@ opengap validate [options]
 - Compliance artifacts directory check
 - Vendor management metadata for dependencies
 
+**With `--live`:**
+
+- Static validation must pass first; the live phase fails closed (exit 1 on a
+  contradicted or unanswered probe, exit 2 on a harness failure)
+- The agent's own export is staged into an isolated temporary workspace and the
+  running agent is interviewed non-interactively
+- Probes cover identity, tool definitions, MCP servers (verified against the
+  live session's reachable tools), skills, delegations, and segregation-of-
+  duties handoffs
+
 ```bash
 opengap validate
 opengap validate --compliance
 opengap validate -d ./examples/full --compliance
+opengap validate --live --harness codex
 ```
 
 ---

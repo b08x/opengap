@@ -8,14 +8,30 @@ const addFormats = _addFormats as unknown as typeof _addFormats.default;
 import { loadAgentManifest } from '../utils/loader.js';
 import { loadSchema } from '../utils/schemas.js';
 import { parseSkillMd } from '../utils/skill-loader.js';
-import { success, error, warn, info, heading, divider } from '../utils/format.js';
+import { success, error, warn, info, heading, divider, label } from '../utils/format.js';
+import { runLiveValidation } from '../validation/live.js';
+import { listHarnessIds } from '../validation/harnesses/index.js';
+import type { LiveReport } from '../validation/types.js';
 
 interface ValidateOptions {
   dir: string;
   compliance: boolean;
+  live: boolean;
+  harness: string;
+  timeout: number;
+  maxProbes: number;
+  json: boolean;
 }
 
 interface ValidationResult {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+/** One named static-validation section, collected for human or JSON output. */
+interface SectionResult {
+  name: string;
   valid: boolean;
   errors: string[];
   warnings: string[];
@@ -81,6 +97,32 @@ function validateAgentYaml(dir: string): ValidationResult {
         if (!existsSync(agentDir) && !existsSync(agentFile)) {
           result.valid = false;
           result.errors.push(`Referenced agent "${agentName}" not found at agents/${agentName}/ or agents/${agentName}.md`);
+        }
+      }
+    }
+
+    // Warn on shipped skills declared by no manifest (multi-agent repos with
+    // an explicit lead skills list only — single-agent repos may ship an
+    // undeclared pool by design, and harnesses expose the whole pool anyway).
+    if (manifest.skills && manifest.skills.length > 0 && existsSync(join(dir, 'agents'))) {
+      const declared = new Set(manifest.skills);
+      for (const entry of readdirSync(join(dir, 'agents'), { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        try {
+          const sub = loadAgentManifest(join(dir, 'agents', entry.name));
+          for (const skill of sub.skills ?? []) declared.add(skill);
+        } catch {
+          // Malformed sub-manifests surface through their own agent.yaml errors.
+        }
+      }
+      const skillsDir = join(dir, 'skills');
+      if (existsSync(skillsDir)) {
+        for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          if (!existsSync(join(skillsDir, entry.name, 'SKILL.md'))) continue;
+          if (!declared.has(entry.name)) {
+            result.warnings.push(`Skill "${entry.name}" ships in skills/ but is declared by no agent manifest`);
+          }
         }
       }
     }
@@ -473,160 +515,252 @@ function validateSkills(dir: string): ValidationResult {
   return result;
 }
 
-export const validateCommand = new Command('validate')
-  .description('Validate a gitagent repository against the specification')
-  .option('-d, --dir <dir>', 'Agent directory', '.')
-  .option('-c, --compliance', 'Include regulatory compliance validation', false)
-  .action(async (options: ValidateOptions) => {
-    const dir = resolve(options.dir);
-    heading('Validating gitagent');
-    info(`Directory: ${dir}`);
-    divider();
+async function validateHooks(dir: string): Promise<ValidationResult> {
+  const result: ValidationResult = { valid: true, errors: [], warnings: [] };
+  const hooksPath = join(dir, 'hooks', 'hooks.yaml');
+  if (!existsSync(hooksPath)) return result;
 
-    let allValid = true;
-    let totalErrors = 0;
-    let totalWarnings = 0;
+  const yamlMod = await import('js-yaml');
+  const hooksContent = readFileSync(hooksPath, 'utf-8');
+  let hooksConfig: unknown;
 
-    // Validate agent.yaml
-    const agentResult = validateAgentYaml(dir);
-    if (agentResult.valid) {
-      success('agent.yaml — valid');
-    } else {
-      error('agent.yaml — invalid');
-      agentResult.errors.forEach(e => error(`  ${e}`));
-      allValid = false;
+  try {
+    hooksConfig = yamlMod.default.load(hooksContent);
+    const schemaResult = validateSchema(hooksConfig, 'hooks');
+    if (!schemaResult.valid) {
+      result.valid = false;
+      result.errors.push(...schemaResult.errors.map(e => `hooks.yaml ${e}`));
     }
-    agentResult.warnings.forEach(w => warn(`  ${w}`));
-    totalErrors += agentResult.errors.length;
-    totalWarnings += agentResult.warnings.length;
-
-    // Validate SOUL.md
-    const soulResult = validateSoulMd(dir);
-    if (soulResult.valid) {
-      success('SOUL.md — valid');
-    } else {
-      error('SOUL.md — invalid');
-      soulResult.errors.forEach(e => error(`  ${e}`));
-      allValid = false;
-    }
-    totalErrors += soulResult.errors.length;
-    totalWarnings += soulResult.warnings.length;
-
-    // Validate hooks if present
-    if (existsSync(join(dir, 'hooks', 'hooks.yaml'))) {
-      // Load yaml dynamically to avoid top-level await issues
-      const yamlMod = await import('js-yaml');
-      const hooksPath = join(dir, 'hooks', 'hooks.yaml');
-      const hooksContent = readFileSync(hooksPath, 'utf-8');
-      let hooksConfig: unknown;
-      let hooksValid = true;
-      const hooksErrors: string[] = [];
-
-      try {
-        hooksConfig = yamlMod.default.load(hooksContent);
-        const schemaResult = validateSchema(hooksConfig, 'hooks');
-        if (!schemaResult.valid) {
-          hooksValid = false;
-          hooksErrors.push(...schemaResult.errors.map(e => `hooks.yaml ${e}`));
-        }
-        // Check scripts exist
-        if (hooksConfig && typeof hooksConfig === 'object' && 'hooks' in hooksConfig) {
-          const hooks = (hooksConfig as { hooks: Record<string, Array<{ script: string }>> }).hooks;
-          for (const [event, entries] of Object.entries(hooks)) {
-            if (Array.isArray(entries)) {
-              for (const entry of entries) {
-                if (entry.script) {
-                  const scriptPath = join(dir, 'hooks', entry.script);
-                  if (!existsSync(scriptPath)) {
-                    hooksValid = false;
-                    hooksErrors.push(`Hook script "${entry.script}" for event "${event}" not found`);
-                  }
-                }
+    // Check scripts exist
+    if (hooksConfig && typeof hooksConfig === 'object' && 'hooks' in hooksConfig) {
+      const hooks = (hooksConfig as { hooks: Record<string, Array<{ script: string }>> }).hooks;
+      for (const [event, entries] of Object.entries(hooks)) {
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            if (entry.script) {
+              const scriptPath = join(dir, 'hooks', entry.script);
+              if (!existsSync(scriptPath)) {
+                result.valid = false;
+                result.errors.push(`Hook script "${entry.script}" for event "${event}" not found`);
               }
             }
           }
         }
-      } catch {
-        hooksValid = false;
-        hooksErrors.push('hooks/hooks.yaml is not valid YAML');
       }
+    }
+  } catch {
+    result.valid = false;
+    result.errors.push('hooks/hooks.yaml is not valid YAML');
+  }
 
-      if (hooksValid) {
-        success('hooks/hooks.yaml — valid');
-      } else {
-        error('hooks/hooks.yaml — invalid');
-        hooksErrors.forEach(e => error(`  ${e}`));
-        allValid = false;
+  return result;
+}
+
+async function validateTools(dir: string): Promise<ValidationResult> {
+  const result: ValidationResult = { valid: true, errors: [], warnings: [] };
+  const toolsDir = join(dir, 'tools');
+  if (!existsSync(toolsDir)) return result;
+
+  const yamlMod = await import('js-yaml');
+  const files = readdirSync(toolsDir).filter(f => f.endsWith('.yaml'));
+  for (const file of files) {
+    const content = readFileSync(join(toolsDir, file), 'utf-8');
+    let toolConfig: unknown;
+    try {
+      toolConfig = yamlMod.default.load(content);
+      const schemaResult = validateSchema(toolConfig, 'tool');
+      if (!schemaResult.valid) {
+        // Tool issues are advisory: warn, never fail validation.
+        schemaResult.errors.forEach(e => result.warnings.push(`tools/${file} ${e}`));
       }
-      totalErrors += hooksErrors.length;
+    } catch {
+      result.warnings.push(`tools/${file} is not valid YAML`);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Run every static validation section and collect results without printing.
+ * Mirrors the historical section order: agent.yaml, SOUL.md, hooks, tools,
+ * skills/, compliance (opt-in).
+ */
+async function runStaticValidation(dir: string, includeCompliance: boolean): Promise<{ sections: SectionResult[]; allValid: boolean }> {
+  const sections: SectionResult[] = [];
+  let allValid = true;
+
+  const add = (name: string, r: ValidationResult) => {
+    sections.push({ name, valid: r.valid, errors: r.errors, warnings: r.warnings });
+    if (!r.valid) allValid = false;
+  };
+
+  add('agent.yaml', validateAgentYaml(dir));
+  add('SOUL.md', validateSoulMd(dir));
+  add('hooks/hooks.yaml', await validateHooks(dir));
+  add('tools/', await validateTools(dir));
+
+  // Skills section exists only when a skills/ directory is present.
+  if (existsSync(join(dir, 'skills'))) {
+    add('skills/', validateSkills(dir));
+  }
+
+  if (includeCompliance) {
+    add('compliance', validateCompliance(dir));
+  }
+
+  return { sections, allValid };
+}
+
+function printSection(name: string, r: SectionResult): void {
+  if (r.valid && r.errors.length === 0) {
+    success(`${name} — valid`);
+  } else {
+    error(`${name} — invalid`);
+    r.errors.forEach(e => error(`  ${e}`));
+  }
+  r.warnings.forEach(w => warn(`  ${w}`));
+}
+
+function printLiveReport(report: LiveReport): void {
+  divider();
+  heading('Live Validation');
+  label('Harness', report.harness);
+
+  for (const probe of report.probes) {
+    const line = `  ${probe.probe_id} — ${probe.verdict}`;
+    if (probe.verdict === 'consistent') {
+      success(line);
+      info(`    ${probe.evidence}`);
+    } else if (probe.verdict === 'unclear' && !probe.error) {
+      warn(line);
+      info(`    ${probe.evidence}`);
+    } else {
+      error(line);
+      if (probe.error) info(`    ${probe.error}`);
+      else info(`    ${probe.evidence}`);
+    }
+  }
+  report.errors.forEach(e => error(`  ${e}`));
+}
+
+function countLiveErrors(report: LiveReport): number {
+  return report.errors.length + report.probes.filter(p => p.error !== undefined).length;
+}
+
+function liveToJson(report: LiveReport | null | { skipped: string }): unknown {
+  if (report === null) return null;
+  if ('skipped' in report) return report;
+  return {
+    harness: report.harness,
+    ok: report.ok,
+    failure_kind: report.failureKind,
+    errors: report.errors,
+    warnings: report.warnings,
+    probes: report.probes.map(p => ({
+      probe_id: p.probe_id,
+      declaration: p.declaration,
+      verdict: p.verdict,
+      evidence: p.evidence,
+      error: p.error,
+    })),
+  };
+}
+
+export const validateCommand = new Command('validate')
+  .description('Validate a gitagent repository against the specification')
+  .option('-d, --dir <dir>', 'Agent directory', '.')
+  .option('-c, --compliance', 'Include regulatory compliance validation', false)
+  .option('--live', 'Also run live validation: stage the agent into an agent harness and interview it about its declared functionality (identity, tool definitions, MCP servers, skills, delegations, handoffs)', false)
+  .option('--harness <name>', `Agent harness for live validation: ${listHarnessIds().join(', ')} (default: vibe)`, 'vibe')
+  .option('--timeout <seconds>', 'Timeout for the live harness session in seconds', v => parseInt(v, 10), 300)
+  .option('--max-probes <n>', 'Maximum number of live probes to send', v => parseInt(v, 10), 8)
+  .option('--json', 'Emit a machine-readable JSON report on stdout instead of human output', false)
+  .action(async (options: ValidateOptions) => {
+    const dir = resolve(options.dir);
+    const timeoutSeconds = options.timeout;
+    const maxProbes = options.maxProbes;
+    if (Number.isNaN(timeoutSeconds) || timeoutSeconds <= 0) {
+      error('--timeout must be a positive number of seconds');
+      process.exit(2);
+    }
+    if (Number.isNaN(maxProbes) || maxProbes <= 0) {
+      error('--max-probes must be a positive integer');
+      process.exit(2);
     }
 
-    // Validate tools if present
-    const toolsDir = join(dir, 'tools');
-    if (existsSync(toolsDir)) {
-      const yamlMod = await import('js-yaml');
-      const files = readdirSync(toolsDir).filter(f => f.endsWith('.yaml'));
-      for (const file of files) {
-        const content = readFileSync(join(toolsDir, file), 'utf-8');
-        let toolConfig: unknown;
-        try {
-          toolConfig = yamlMod.default.load(content);
-          const schemaResult = validateSchema(toolConfig, 'tool');
-          if (schemaResult.valid) {
-            success(`tools/${file} — valid`);
-          } else {
-            warn(`tools/${file} — has issues`);
-            schemaResult.errors.forEach(e => warn(`  ${e}`));
-            totalWarnings += schemaResult.errors.length;
-          }
-        } catch {
-          warn(`tools/${file} — not valid YAML`);
-          totalWarnings++;
+    const { sections, allValid } = await runStaticValidation(dir, options.compliance);
+
+    // Live phase: static must pass first — fail closed before spending a harness session.
+    let liveReport: LiveReport | { skipped: string } | null = null;
+    if (options.live) {
+      if (!allValid) {
+        liveReport = { skipped: 'static validation failed — fix static errors before live validation' };
+      } else {
+        const manifest = loadAgentManifest(dir);
+        liveReport = runLiveValidation(dir, manifest, {
+          harness: options.harness,
+          timeoutSeconds,
+          maxProbes,
+        });
+      }
+    }
+
+    const staticErrors = sections.flatMap(s => s.errors);
+    const staticWarnings = sections.flatMap(s => s.warnings);
+
+    if (options.json) {
+      const payload = {
+        static: {
+          valid: allValid,
+          sections: sections.map(s => ({ name: s.name, valid: s.valid, errors: s.errors, warnings: s.warnings })),
+          errors: staticErrors,
+          warnings: staticWarnings,
+        },
+        live: liveToJson(liveReport),
+      };
+      console.log(JSON.stringify(payload, null, 2));
+    } else {
+      heading('Validating gitagent');
+      info(`Directory: ${dir}`);
+      divider();
+
+      for (const section of sections) printSection(section.name, section);
+
+      if (liveReport !== null) {
+        if ('skipped' in liveReport) {
+          divider();
+          heading('Live Validation');
+          warn(`  Skipped: ${liveReport.skipped}`);
+        } else {
+          printLiveReport(liveReport);
         }
       }
-    }
 
-    // Validate skills
-    const skillsResult = validateSkills(dir);
-    if (skillsResult.errors.length > 0 || skillsResult.warnings.length > 0) {
-      if (skillsResult.valid) {
-        success('skills/ — valid');
-      } else {
-        error('skills/ — invalid');
-        skillsResult.errors.forEach(e => error(`  ${e}`));
-        allValid = false;
-      }
-      skillsResult.warnings.forEach(w => warn(`  ${w}`));
-      totalErrors += skillsResult.errors.length;
-      totalWarnings += skillsResult.warnings.length;
-    } else if (existsSync(join(dir, 'skills'))) {
-      success('skills/ — valid');
-    }
-
-    // Compliance validation
-    if (options.compliance) {
       divider();
-      heading('Compliance Validation');
+      const liveErrors = liveReport && 'failureKind' in liveReport ? countLiveErrors(liveReport) : 0;
+      const totalErrors = staticErrors.length + liveErrors;
+      const totalWarnings = staticWarnings.length + (liveReport && 'failureKind' in liveReport ? liveReport.warnings.length : 0);
+      const warningNote = `(${totalWarnings} warning${totalWarnings !== 1 ? 's' : ''})`;
 
-      const compResult = validateCompliance(dir);
-      if (compResult.valid && compResult.errors.length === 0) {
-        success('Compliance configuration — valid');
-      } else if (!compResult.valid) {
-        error('Compliance configuration — invalid');
-        compResult.errors.forEach(e => error(`  ${e}`));
-        allValid = false;
+      let exitCode = 0;
+      if (!allValid) {
+        error(`Validation failed: ${totalErrors} error${totalErrors !== 1 ? 's' : ''}, ${warningNote}`);
+        exitCode = 1;
+      } else if (liveReport && 'failureKind' in liveReport) {
+        if (liveReport.failureKind === 'harness') {
+          liveReport.errors.forEach(e => error(`  ${e}`));
+          error(`Live validation failed (harness failure): ${liveReport.errors.length} error${liveReport.errors.length !== 1 ? 's' : ''}`);
+          exitCode = 2;
+        } else if (liveReport.failureKind === 'mismatch') {
+          error(`Validation failed: live behavior contradicts declarations (${liveErrors} error${liveErrors !== 1 ? 's' : ''}), ${warningNote}`);
+          exitCode = 1;
+        } else {
+          success(`Validation passed ${warningNote}`);
+        }
+      } else {
+        success(`Validation passed ${warningNote}`);
       }
-      compResult.warnings.forEach(w => warn(`  ${w}`));
-      totalErrors += compResult.errors.length;
-      totalWarnings += compResult.warnings.length;
-    }
-
-    // Summary
-    divider();
-    if (allValid) {
-      success(`Validation passed (${totalWarnings} warning${totalWarnings !== 1 ? 's' : ''})`);
-    } else {
-      error(`Validation failed: ${totalErrors} error${totalErrors !== 1 ? 's' : ''}, ${totalWarnings} warning${totalWarnings !== 1 ? 's' : ''}`);
-      process.exit(1);
+      if (exitCode !== 0) process.exit(exitCode);
     }
   });
