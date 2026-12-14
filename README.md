@@ -309,7 +309,7 @@ Both `opengap` and `gitagent` refer to the same binary — use whichever you pre
 | Command | Description |
 |---------|-------------|
 | `opengap init [--template]` | Scaffold new agent (`minimal`, `standard`, `full`, `llm-wiki`) |
-| `opengap validate [--compliance]` | Validate against spec and regulatory requirements |
+| `opengap validate [--compliance] [--live]` | Validate against spec and regulatory requirements; `--live` also interviews the running agent in an agent harness |
 | `opengap info` | Display agent summary |
 | `opengap export --format <fmt>` | Export to other formats (see adapters below) |
 | `opengap import --from <fmt> <path>` | Import (`claude`, `cursor`, `crewai`, `opencode`, `vibe`) |
@@ -318,6 +318,42 @@ Both `opengap` and `gitagent` refer to the same binary — use whichever you pre
 | `opengap audit` | Generate compliance audit report |
 | `opengap skills <cmd>` | Manage skills (`search`, `install`, `list`, `info`) |
 | `opengap lyzr <cmd>` | Manage Lyzr agents (`create`, `update`, `info`, `run`) |
+
+### Live validation
+
+`opengap validate --live` goes beyond static schema checks: it stages the agent
+into a real agent harness and interviews the running agent about its declared
+functionality — identity, tool permissions, delegations, and segregation-of-duties
+handoffs. Probes are derived from `agent.yaml` itself, quoted verbatim, and the
+agent must self-report whether its loaded instructions match each declaration.
+
+```bash
+opengap validate --live --harness vibe          # mistral-vibe (default)
+opengap validate --live --harness codex         # Codex CLI
+opengap validate --live --harness opencode      # OpenCode
+opengap validate --live --harness antigravity   # Antigravity CLI (agy)
+opengap validate --live --harness vibe --json   # machine-readable report
+```
+
+Optional flags: `--timeout <seconds>` (default 300), `--max-probes <n>` (default 8).
+
+Fail-closed exit codes:
+
+| Exit | Meaning |
+|------|---------|
+| 0 | Static validation passed and all live probes were consistent (warnings allowed) |
+| 1 | Static validation failed, or a live probe contradicted its declaration (or went unanswered) |
+| 2 | Harness failure — binary missing, spawn error, timeout, or no parseable JSON answer |
+
+Static validation must pass before the live phase runs. Each harness stages the
+agent's own export in an isolated temporary workspace and interviews the agent
+non-interactively (`vibe --trust -p`, `codex exec`, `opencode run`,
+`agy --agent <name> -p`). The `antigravity` harness stages the Antigravity
+workspace export at `.agents/` — flattening plugin exports so the lead agent is
+discoverable — and workspace project agents take precedence over same-named
+global installs. Live validation requires the target harness binary installed,
+authenticated, and on your `PATH` — by design it cannot run headless in CI
+without one.
 
 ## Compliance
 
