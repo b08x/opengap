@@ -202,7 +202,11 @@ function buildAgentMarkdown(params: {
   };
 
   if (params.model) {
-    frontmatter.model = params.model;
+    // Discovery can return a display name. The CLI drops the entire agent
+    // when its frontmatter contains anything except a supported tier.
+    frontmatter.model = ['inherit', 'flash_lite', 'flash', 'pro'].includes(params.model)
+      ? params.model
+      : 'inherit';
   }
   if (params.reasoningEffort) {
     frontmatter.reasoning_effort = params.reasoningEffort;

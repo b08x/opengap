@@ -112,7 +112,7 @@ name: team-orchestrator
 description: Multi-agent orchestrator
 mainAgent: true
 subagent: false
-model: google/gemini-2.5-pro
+model: inherit
 skills:
   - ../skills/planning
 rules:
@@ -132,7 +132,7 @@ agents:
 
 **Root vs. Sub-Agent Rules:**
 - **Skills**: Root uses `agent.yaml` `skills` filtered to existing `skills/<skill>/SKILL.md` directories (falling back to all available skills if none are specified or matched). Sub-agents include only skills explicitly listed in their own `agent.yaml` that exist under root `skills/` (no fallback).
-- **Model**: Root uses `model.preferred` when set; sub-agents use their own `model.preferred` and fall back to the root agent's `model.preferred`.
+- **Model selection** — Subagents fall back to the lead's selection when they have no model of their own. The adapter preserves `inherit`, `flash_lite`, `flash`, and `pro`. It maps other nonempty values, including provider IDs and display names, to `inherit` so the CLI can load the agent. If no model resolves, it omits the field. To pin a specific model for agents using `inherit`, choose an ID from `agy models` and start the session with `agy --model <id>`.
 - **Rules**: Both root and sub-agent frontmatter reference every emitted file in `rules/` (`../rules/<name>.md`, `../rules/duties.md`). If a sub-agent has `agents/<subagent>/RULES.md`, it is appended to that sub-agent's markdown body under `## Agent Rules`.
 - **Sub-agent list**: `agents:` is emitted only on the root agent in plugin mode, sorted alphabetically by sanitized sub-agent name.
 
