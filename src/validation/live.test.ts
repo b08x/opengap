@@ -7,7 +7,7 @@
  */
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -64,6 +64,61 @@ describe('buildProbes', () => {
     });
     const ids = buildProbes(manifest, 2).map(p => p.probe_id);
     assert.deepEqual(ids, ['identity', 'tools']);
+  });
+
+  test('skills probe unions lead and sub-agent declared skills', () => {
+    const agentDir = mkdtempSync(join(tmpdir(), 'opengap-probes-union-'));
+    mkdirSync(join(agentDir, 'agents', 'maker'), { recursive: true });
+    writeFileSync(
+      join(agentDir, 'agents', 'maker', 'agent.yaml'),
+      "spec_version: '0.1.0'\nname: maker\nversion: '1.0.0'\ndescription: 'Maker'\nskills:\n  - tdd\n",
+      'utf-8',
+    );
+    try {
+      const manifest = manifestFixture({ skills: ['review'] });
+      const probes = buildProbes(manifest, 8, agentDir);
+      const skills = probes.find(p => p.probe_id === 'skills');
+      assert.ok(skills, 'skills probe missing');
+      assert.ok(skills.declaration.includes('review'));
+      assert.ok(skills.declaration.includes('tdd'));
+      assert.ok(skills.question.includes('not contradictions'), 'extras must not count as contradictions');
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  test('skills probe appears when only sub-agents declare skills', () => {
+    const agentDir = mkdtempSync(join(tmpdir(), 'opengap-probes-subonly-'));
+    mkdirSync(join(agentDir, 'agents', 'maker'), { recursive: true });
+    writeFileSync(
+      join(agentDir, 'agents', 'maker', 'agent.yaml'),
+      "spec_version: '0.1.0'\nname: maker\nversion: '1.0.0'\ndescription: 'Maker'\nskills:\n  - tdd\n",
+      'utf-8',
+    );
+    try {
+      const probes = buildProbes(manifestFixture(), 8, agentDir);
+      const skills = probes.find(p => p.probe_id === 'skills');
+      assert.ok(skills, 'skills probe missing');
+      assert.ok(skills.declaration.includes('tdd'));
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  test('skills probe is omitted when nothing declares skills', () => {
+    const agentDir = mkdtempSync(join(tmpdir(), 'opengap-probes-noskills-'));
+    mkdirSync(join(agentDir, 'agents', 'maker'), { recursive: true });
+    writeFileSync(
+      join(agentDir, 'agents', 'maker', 'agent.yaml'),
+      "spec_version: '0.1.0'\nname: maker\nversion: '1.0.0'\ndescription: 'Maker'\n",
+      'utf-8',
+    );
+    try {
+      const probes = buildProbes(manifestFixture(), 8, agentDir);
+      assert.equal(probes.find(p => p.probe_id === 'skills'), undefined);
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+    }
   });
 });
 

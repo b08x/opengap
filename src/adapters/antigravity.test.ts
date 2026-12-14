@@ -287,11 +287,129 @@ describe('exportToAntigravity — multi-agent plugin', () => {
       assert.equal(pluginJson.agents.length, 7);
 
       const mcpConfig = JSON.parse(readFileSync(join(outDir, 'mcp_config.json'), 'utf-8'));
-      assert.ok(mcpConfig.mcpServers['rubygemdb-mcp']);
+      assert.ok(mcpConfig.mcpServers['gemdb'], 'manifest mcp_servers.gemdb missing from mcp_config.json');
+      assert.equal(mcpConfig.mcpServers['gemdb'].command, 'sh');
 
       assert.equal(existsSync(join(outDir, 'commands', 'ruby-craft-pipeline.md')), true);
       assert.equal(existsSync(join(outDir, 'rules', 'duties.md')), true);
+
+      const lead = parseFrontmatter(
+        readFileSync(join(outDir, 'agents', 'ruby-craft-workflow.md'), 'utf-8'),
+      );
+      assert.match(lead.body, /## Tools/);
+      assert.match(lead.body, /### rubygemdb-mcp/);
     } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('exportToAntigravity — tool definitions in agent markdown', () => {
+  function makeToolFixture(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'opengap-agy-tools-'));
+    writeFileSync(
+      join(dir, 'agent.yaml'),
+      [
+        "spec_version: '0.1.0'",
+        'name: tool-lead',
+        "version: '1.0.0'",
+        "description: 'Lead with tool definitions'",
+        'tools:',
+        '  - catalog-mcp',
+      ].join('\n'),
+      'utf-8',
+    );
+    writeFileSync(join(dir, 'SOUL.md'), 'Use the declared tools.', 'utf-8');
+    mkdirSync(join(dir, 'tools'), { recursive: true });
+    writeFileSync(
+      join(dir, 'tools', 'catalog-mcp.yaml'),
+      [
+        'name: catalog-mcp',
+        'description: Query the product catalog',
+        'type: mcp',
+        'command: uv',
+        'input_schema:',
+        '  type: object',
+        '  properties:',
+        '    sku:',
+        '      type: string',
+        '  required: [sku]',
+      ].join('\n'),
+      'utf-8',
+    );
+    writeFileSync(
+      join(dir, 'tools', 'extra-undeclared.yaml'),
+      "name: extra-undeclared\ndescription: Should not leak into the lead\n",
+      'utf-8',
+    );
+
+    const subDir = join(dir, 'agents', 'builder');
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(
+      join(subDir, 'agent.yaml'),
+      [
+        "spec_version: '0.1.0'",
+        'name: builder',
+        "version: '0.1.0'",
+        "description: 'Builds things'",
+        'tools:',
+        '  - catalog-mcp',
+      ].join('\n'),
+      'utf-8',
+    );
+    writeFileSync(join(subDir, 'SOUL.md'), 'You are builder.', 'utf-8');
+    return dir;
+  }
+
+  test('lead and sub-agent markdown include their declared tool definitions', () => {
+    const srcDir = makeToolFixture();
+    const outDir = mkdtempSync(join(tmpdir(), 'opengap-agy-tools-out-'));
+    try {
+      exportToAntigravity(srcDir, { outputDir: outDir });
+
+      const lead = parseFrontmatter(
+        readFileSync(join(outDir, 'agents', 'tool-lead.md'), 'utf-8'),
+      );
+      assert.match(lead.body, /## Tools\n\n### catalog-mcp/);
+      assert.match(lead.body, /Query the product catalog/);
+      assert.match(lead.body, /```yaml\n[\s\S]*sku[\s\S]*```/);
+      assert.doesNotMatch(lead.body, /extra-undeclared/, 'undeclared tools must not leak into the lead');
+
+      const sub = parseFrontmatter(
+        readFileSync(join(outDir, 'agents', 'builder.md'), 'utf-8'),
+      );
+      assert.match(sub.body, /### catalog-mcp/);
+    } finally {
+      rmSync(srcDir, { recursive: true, force: true });
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  test('declared tools without a tools/*.yaml document emit no fabricated section', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opengap-agy-ghosttool-'));
+    writeFileSync(
+      join(dir, 'agent.yaml'),
+      [
+        "spec_version: '0.1.0'",
+        'name: ghost-tooler',
+        "version: '1.0.0'",
+        "description: 'Declares a tool with no document'",
+        'tools:',
+        '  - ghost-tool',
+      ].join('\n'),
+      'utf-8',
+    );
+    writeFileSync(join(dir, 'SOUL.md'), 'Soul.', 'utf-8');
+    const outDir = mkdtempSync(join(tmpdir(), 'opengap-agy-ghosttool-out-'));
+    try {
+      exportToAntigravity(dir, { outputDir: outDir });
+      const lead = parseFrontmatter(
+        readFileSync(join(outDir, 'agents', 'ghost-tooler.md'), 'utf-8'),
+      );
+      assert.doesNotMatch(lead.body, /## Tools/);
+      assert.doesNotMatch(lead.body, /ghost-tool/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
       rmSync(outDir, { recursive: true, force: true });
     }
   });

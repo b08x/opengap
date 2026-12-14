@@ -91,6 +91,7 @@ opengap export -f antigravity -d ./my-agent --install global
 | gitagent Source | Antigravity Target | Notes |
 |-----------------|-------------------|-------|
 | `agent.yaml` | `agents/<name>.md` frontmatter, `plugin.json`, `rules/<name>.md`, `mcp_config.json` | Maps `name`, `description`, `model.preferred`, `skills`, and `compliance`; plugin mode also maps `version` (default `0.1.0`), `author`, and `mcp_servers` |
+| `agent.yaml` `tools` + `tools/*.yaml` | `agents/<name>.md` body (`## Tools` section) | Each agent's markdown body includes the definitions (name, description, `input_schema`) of the tools its own manifest declares; tool docs are resolved by yaml `name` or file base name, and declared tools without a `tools/*.yaml` document are skipped |
 | `SOUL.md` + `PROMPT.md` | `agents/<name>.md` body (`# System Prompt`) | Trimmed and concatenated; falls back to `agent.yaml` `description` if both are empty/absent |
 | `RULES.md` + `compliance` | `rules/<name>.md` | Combines root `RULES.md` and formatted `manifest.compliance` constraints; omitted if both are empty |
 | `DUTIES.md` | `rules/duties.md` | Emitted in **plugin mode only** when `DUTIES.md` is non-empty; ignored in standalone mode |

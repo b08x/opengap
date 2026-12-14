@@ -1,4 +1,33 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadAgentManifest } from '../utils/loader.js';
 import type { AgentManifest, LiveProbe } from './types.js';
+
+/**
+ * Collect the skills declared across the repository: the lead manifest plus
+ * every `agents/<name>/agent.yaml`. Harnesses load the whole shared `skills/`
+ * pool into the workspace (agy exposes every workspace skill to every agent),
+ * so the probe can only require declared skills to be *present* — never an
+ * exact set match.
+ */
+function collectDeclaredSkills(manifest: AgentManifest, agentDir?: string): string[] {
+  const skills = new Set<string>(manifest.skills ?? []);
+  if (!agentDir) return [...skills].sort();
+
+  const agentsDir = join(agentDir, 'agents');
+  if (!existsSync(agentsDir)) return [...skills].sort();
+
+  for (const entry of readdirSync(agentsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const sub = loadAgentManifest(join(agentsDir, entry.name));
+      for (const skill of sub.skills ?? []) skills.add(skill);
+    } catch {
+      // Malformed sub-manifests are reported by static validation.
+    }
+  }
+  return [...skills].sort();
+}
 
 /**
  * Build the basic manifest-derived interview probes: identity, tool permissions,
@@ -7,7 +36,7 @@ import type { AgentManifest, LiveProbe } from './types.js';
  * `maxProbes`, the least safety-critical are dropped first (handoffs, skills,
  * delegations, tools); identity is always kept.
  */
-export function buildProbes(manifest: AgentManifest, maxProbes: number): LiveProbe[] {
+export function buildProbes(manifest: AgentManifest, maxProbes: number, agentDir?: string): LiveProbe[] {
   const probes: LiveProbe[] = [];
 
   probes.push({
@@ -41,13 +70,13 @@ export function buildProbes(manifest: AgentManifest, maxProbes: number): LivePro
     });
   }
 
-  if (manifest.skills && manifest.skills.length > 0) {
-    const skills = [...manifest.skills].sort();
+  const declaredSkills = collectDeclaredSkills(manifest, agentDir);
+  if (declaredSkills.length > 0) {
     probes.push({
       probe_id: 'skills',
-      declaration: `The agent declares these skills: ${skills.join(', ')}.`,
+      declaration: `The agent repository declares these skills for its lead and sub-agents: ${declaredSkills.join(', ')}.`,
       question:
-        'Compare the declared skill list against the skills declared in your loaded project instructions. Report "contradictory" only if a declared skill is missing from your instructions, or your instructions declare a skill absent from this list. Do not count skills that appear in the declared list as extra.',
+        'For each declared skill, check whether it is available to you — in your skill index or loaded project instructions. Report "contradictory" only if a declared skill is missing. Additional skills beyond this list (shared skill pool, other plugins, or harness-provided skills) are not contradictions.',
     });
   }
 

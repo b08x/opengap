@@ -74,6 +74,46 @@ interface ToolYaml {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  input_schema?: Record<string, unknown>;
+}
+
+/** Tool definition emitted into an agent markdown's `## Tools` section. */
+interface ToolDoc {
+  name: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+}
+
+/**
+ * Load the tool definitions from `tools/*.yaml`, keyed by both the yaml `name`
+ * and the file base name so manifests referencing either form resolve.
+ */
+function loadToolDocs(agentDir: string): Map<string, ToolDoc> {
+  const docs = new Map<string, ToolDoc>();
+  const toolsDir = join(agentDir, 'tools');
+  if (!existsSync(toolsDir)) return docs;
+
+  for (const entry of readdirSync(toolsDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/\.ya?ml$/i.test(entry.name)) continue;
+    const tool = loadYamlIfExists<ToolYaml>(join(toolsDir, entry.name));
+    if (!tool || typeof tool.name !== 'string' || !tool.name) continue;
+
+    const doc: ToolDoc = { name: tool.name };
+    if (tool.description) doc.description = tool.description;
+    if (tool.input_schema) doc.input_schema = tool.input_schema;
+
+    docs.set(tool.name, doc);
+    const base = entry.name.replace(/\.ya?ml$/i, '');
+    if (base !== tool.name) docs.set(base, doc);
+  }
+  return docs;
+}
+
+/** Resolve the tool docs a manifest declares; undeclared or missing docs are skipped. */
+function resolveDeclaredToolDocs(declared: string[] | undefined, docs: Map<string, ToolDoc>): ToolDoc[] {
+  return (declared ?? [])
+    .map(name => docs.get(name))
+    .filter((doc): doc is ToolDoc => doc !== undefined);
 }
 
 interface HooksYaml {
@@ -180,6 +220,19 @@ function collectFilesRecursive(dir: string, prefix: string): string[] {
   return results;
 }
 
+function buildToolsSection(tools: ToolDoc[]): string {
+  const lines: string[] = ['## Tools', ''];
+  for (const tool of tools) {
+    lines.push(`### ${tool.name}`, '');
+    if (tool.description) lines.push(tool.description);
+    if (tool.input_schema) {
+      lines.push('', '```yaml', yaml.dump(tool.input_schema).trimEnd(), '```');
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trimEnd();
+}
+
 function buildAgentMarkdown(params: {
   name: string;
   description: string;
@@ -193,6 +246,7 @@ function buildAgentMarkdown(params: {
   soul: string | null;
   prompt: string | null;
   extraRules?: string | null;
+  tools?: ToolDoc[];
 }): string {
   const frontmatter: Record<string, unknown> = {
     name: params.name,
@@ -235,6 +289,9 @@ function buildAgentMarkdown(params: {
   }
   if (params.extraRules?.trim()) {
     bodyParts.push(`## Agent Rules\n\n${params.extraRules.trim()}`);
+  }
+  if (params.tools && params.tools.length > 0) {
+    bodyParts.push(buildToolsSection(params.tools));
   }
   if (bodyParts.length === 0) {
     bodyParts.push(params.description);
@@ -492,6 +549,7 @@ function emitAgents(params: {
   const rootSkills = rootSkillSet.size > 0 ? Array.from(rootSkillSet) : availableSkills;
   const leadSel = resolveEffectiveModel(manifest, modelOverrides);
   const leadModel = leadSel?.model;
+  const toolDocs = loadToolDocs(agentDir);
 
   const rootAgentMd = buildAgentMarkdown({
     name: agentName,
@@ -505,6 +563,7 @@ function emitAgents(params: {
     subAgents: isMultiAgent ? subAgents.map((s) => s.name) : undefined,
     soul: loadFileIfExists(join(agentDir, 'SOUL.md')),
     prompt: loadFileIfExists(join(agentDir, 'PROMPT.md')),
+    tools: resolveDeclaredToolDocs(manifest.tools, toolDocs),
   });
   writeRelFile(outputDir, `agents/${agentName}.md`, rootAgentMd, written);
 
@@ -524,6 +583,7 @@ function emitAgents(params: {
       soul: loadFileIfExists(join(sub.dir, 'SOUL.md')),
       prompt: loadFileIfExists(join(sub.dir, 'PROMPT.md')),
       extraRules: loadFileIfExists(join(sub.dir, 'RULES.md')),
+      tools: resolveDeclaredToolDocs(sub.manifest.tools, toolDocs),
     });
     writeRelFile(outputDir, `agents/${sub.name}.md`, subMd, written);
   }

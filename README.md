@@ -323,9 +323,13 @@ Both `opengap` and `gitagent` refer to the same binary — use whichever you pre
 
 `opengap validate --live` goes beyond static schema checks: it stages the agent
 into a real agent harness and interviews the running agent about its declared
-functionality — identity, tool permissions, delegations, and segregation-of-duties
-handoffs. Probes are derived from `agent.yaml` itself, quoted verbatim, and the
-agent must self-report whether its loaded instructions match each declaration.
+functionality — identity, tool definitions, skills, delegations, and
+segregation-of-duties handoffs. Probes are derived from `agent.yaml` itself,
+quoted verbatim, and the agent must self-report whether its loaded instructions
+match each declaration. The skills probe declares the union of skills across
+the lead and all sub-agent manifests and only requires each declared skill to
+be *present* — harnesses load the whole shared `skills/` pool (plus their own
+global skills), so extra skills are not contradictions.
 
 ```bash
 opengap validate --live --harness vibe          # mistral-vibe (default)

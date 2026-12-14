@@ -116,7 +116,7 @@ export function runLiveValidation(
     };
   }
 
-  const probes = buildProbes(manifest, options.maxProbes);
+  const probes = buildProbes(manifest, options.maxProbes, agentDir);
   if (probes.length === 0) {
     return { ...base, ok: false, failureKind: 'harness', errors: ['No probes could be generated from the manifest'], warnings: [] };
   }

@@ -100,6 +100,32 @@ function validateAgentYaml(dir: string): ValidationResult {
         }
       }
     }
+
+    // Warn on shipped skills declared by no manifest (multi-agent repos with
+    // an explicit lead skills list only — single-agent repos may ship an
+    // undeclared pool by design, and harnesses expose the whole pool anyway).
+    if (manifest.skills && manifest.skills.length > 0 && existsSync(join(dir, 'agents'))) {
+      const declared = new Set(manifest.skills);
+      for (const entry of readdirSync(join(dir, 'agents'), { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        try {
+          const sub = loadAgentManifest(join(dir, 'agents', entry.name));
+          for (const skill of sub.skills ?? []) declared.add(skill);
+        } catch {
+          // Malformed sub-manifests surface through their own agent.yaml errors.
+        }
+      }
+      const skillsDir = join(dir, 'skills');
+      if (existsSync(skillsDir)) {
+        for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          if (!existsSync(join(skillsDir, entry.name, 'SKILL.md'))) continue;
+          if (!declared.has(entry.name)) {
+            result.warnings.push(`Skill "${entry.name}" ships in skills/ but is declared by no agent manifest`);
+          }
+        }
+      }
+    }
   } catch (e) {
     result.valid = false;
     result.errors.push((e as Error).message);
