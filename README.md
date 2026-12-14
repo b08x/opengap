@@ -323,13 +323,18 @@ Both `opengap` and `gitagent` refer to the same binary — use whichever you pre
 
 `opengap validate --live` goes beyond static schema checks: it stages the agent
 into a real agent harness and interviews the running agent about its declared
-functionality — identity, tool definitions, skills, delegations, and
-segregation-of-duties handoffs. Probes are derived from `agent.yaml` itself,
+functionality — identity, tool definitions, MCP servers, skills, delegations,
+and segregation-of-duties handoffs. Probes are derived from `agent.yaml` itself,
 quoted verbatim, and the agent must self-report whether its loaded instructions
 match each declaration. The skills probe declares the union of skills across
 the lead and all sub-agent manifests and only requires each declared skill to
 be *present* — harnesses load the whole shared `skills/` pool (plus their own
-global skills), so extra skills are not contradictions.
+global skills), so extra skills are not contradictions. The `mcp_servers` probe
+is different: it verifies the live session itself, not the instructions — a
+declared MCP server passes when its tools are listed and callable in the
+session, even if a call is blocked only by the harness's approval policy. When
+`--max-probes` forces cuts, the least safety-critical probes drop first
+(handoffs, skills, delegations, mcp_servers, tools); identity is always kept.
 
 ```bash
 opengap validate --live --harness vibe          # mistral-vibe (default)
@@ -355,7 +360,13 @@ non-interactively (`vibe --trust -p`, `codex exec`, `opencode run`,
 `agy --agent <name> -p`). The `antigravity` harness stages the Antigravity
 workspace export at `.agents/` — flattening plugin exports so the lead agent is
 discoverable — and workspace project agents take precedence over same-named
-global installs. Live validation requires the target harness binary installed,
+global installs. The `codex` harness runs `codex exec --skip-git-repo-check
+--ephemeral`, stages an `AGENTS.md` built from the agent's own codex export
+when the bundle has none (plugin-mode exports carry no `AGENTS.md`), injects
+declared `mcp_servers` as one-shot `-c` config overrides (codex does not read
+project-scope `.mcp.json`), and raises `project_doc_max_bytes` so the staged
+instructions are not truncated. Live validation requires the target harness
+binary installed,
 authenticated, and on your `PATH` — by design it cannot run headless in CI
 without one.
 
